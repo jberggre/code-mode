@@ -201,7 +201,7 @@ class MascotWidget(QWidget):
         elif running:
             self._draw_motion(painter)
         if adjusting:
-            self._draw_pencil(painter)
+            self._draw_chalk(painter)
         painter.end()
 
     # -- official mascots ----------------------------------------------
@@ -556,6 +556,9 @@ class MascotWidget(QWidget):
         painter.drawLine(QPointF(0, 10), QPointF(1, 10))
 
     @staticmethod
-    def _draw_pencil(painter: QPainter) -> None:
-        painter.fillRect(QRectF(27, 9, 3, 1), QColor("#e3b341"))
-        painter.fillRect(QRectF(29, 9, 1, 1), QColor("#6b4b1d"))
+    def _draw_chalk(painter: QPainter) -> None:
+        """A stub of white chalk with a little dust at the tip."""
+        painter.fillRect(QRectF(26, 11, 4, 2), QColor("#eef3f8"))
+        painter.fillRect(QRectF(29, 11, 1, 1), QColor("#ffffff"))
+        painter.fillRect(QRectF(27, 13, 1, 1), QColor(255, 255, 255, 90))
+        painter.fillRect(QRectF(25, 12, 1, 1), QColor(255, 255, 255, 55))

@@ -137,9 +137,10 @@ Set `mascots` to `"cli"` (the default), `"random"` or `"off"`.
   blob, frog or star with its own palette, so the same provider keeps the same
   friend across restarts.
 - They sleep with little `z`s between pings, run while a provider is being
-  checked, and switch to an adjusting pose while the bars animate from the old
-  reading to the new one. Cached readings load asleep, without pretending a
-  fresh ping happened.
+  checked, and when fresh data arrives they drop out of the header, land on the
+  bar, and draw the new reading as a chalk stroke that follows their chalk tip.
+  The sprite then flies back to its slot. Cached readings load asleep, without
+  pretending a fresh ping happened.
 - The animation timer only runs while the widget is visible and mascots are not
   off. With mascots off, bars snap directly to their new values.
 

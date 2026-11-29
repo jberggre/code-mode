@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 from datetime import datetime, timezone
@@ -11,6 +12,7 @@ from PySide6.QtCore import (
     QEasingCurve,
     QEvent,
     QPoint,
+    QPointF,
     QRectF,
     QSettings,
     Qt,
@@ -27,6 +29,7 @@ from PySide6.QtGui import (
     QFont,
     QIcon,
     QPainter,
+    QPainterPath,
     QPen,
     QPixmap,
 )
@@ -78,6 +81,21 @@ def bar_color(percent: float | None) -> QColor:
     if percent >= 70:
         return QColor(STYLES["warn"])
     return QColor(STYLES["ok"])
+
+
+CHALK_DESCEND_MS = 180
+CHALK_DRAW_MS = 650
+CHALK_RETURN_MS = 200
+
+
+def _ease_out(value: float) -> float:
+    value = max(0.0, min(1.0, value))
+    return 1.0 - (1.0 - value) ** 3
+
+
+def _ease_in_out(value: float) -> float:
+    value = max(0.0, min(1.0, value))
+    return value * value * (3.0 - 2.0 * value)
 
 
 def make_icon(size: int = 64) -> QIcon:
@@ -177,6 +195,18 @@ class UsageBar(QWidget):
         self._percent = 0.0
         self._color = QColor(STYLES["ok"])
         self._animation: QVariantAnimation | None = None
+        self._start_timer: QTimer | None = None
+        self._chalk = False
+
+    @property
+    def percent(self) -> float:
+        return self._percent
+
+    def set_chalk(self, enabled: bool) -> None:
+        """Dry, hand-drawn texture for the fill while mascots are enabled."""
+        if enabled != self._chalk:
+            self._chalk = enabled
+            self.update()
 
     def set_value(
         self,
@@ -185,21 +215,36 @@ class UsageBar(QWidget):
         *,
         start: float | None = None,
         animate: bool = False,
+        delay: int = 0,
     ) -> None:
         target = 0.0 if percent is None else max(0.0, min(100.0, float(percent)))
         self._color = color
+        if self._start_timer is not None:
+            self._start_timer.stop()
+            self._start_timer = None
         if self._animation is not None:
             self._animation.stop()
             self._animation = None
         if animate and start is not None and abs(target - float(start)) > 0.4:
+            # Sit at the old reading while the mascot walks down to the bar.
+            self._percent = max(0.0, min(100.0, float(start)))
+            self.update()
             animation = QVariantAnimation(self)
-            animation.setStartValue(max(0.0, min(100.0, float(start))))
+            animation.setStartValue(self._percent)
             animation.setEndValue(target)
             animation.setDuration(600)
             animation.setEasingCurve(QEasingCurve.Type.OutCubic)
             animation.valueChanged.connect(self._animated_value)
             self._animation = animation
-            animation.start()
+            if delay > 0:
+                timer = QTimer(self)
+                timer.setSingleShot(True)
+                timer.setInterval(delay)
+                timer.timeout.connect(animation.start)
+                self._start_timer = timer
+                timer.start()
+            else:
+                animation.start()
             return
         self._percent = target
         self.update()
@@ -219,7 +264,51 @@ class UsageBar(QWidget):
             width = max(4.0, full.width() * self._percent / 100.0)
             painter.setBrush(self._color)
             painter.drawRoundedRect(QRectF(0, 0, width, full.height()), 2.5, 2.5)
+            if self._chalk:
+                self._paint_chalk(painter, width, full.height())
         painter.end()
+
+    def _paint_chalk(self, painter: QPainter, width: float, height: float) -> None:
+        """Dragged, streaky coverage, a dusty leading edge and stray specks."""
+        painter.save()
+        clip = QPainterPath()
+        clip.addRoundedRect(QRectF(0, 0, width, height), 2.5, 2.5)
+        painter.setClipPath(clip)
+        # Broken white strokes at a few heights so the fill never reads as
+        # solid paint; chalk skips over the grain of the board.
+        for row, alpha in ((1.1, 46), (2.7, 38)):
+            x = 0.0
+            index = 0
+            while x < width:
+                span = min(6.0 + (index * 5) % 10, width - x)
+                painter.fillRect(
+                    QRectF(x, row, span, 0.8),
+                    QColor(255, 255, 255, alpha + (index * 11) % 26),
+                )
+                x += span + 2.0 + (index % 4)
+                index += 1
+        x = 1.0
+        index = 0
+        while x < width:
+            alpha = 34 + (index * 13) % 52
+            painter.fillRect(
+                QRectF(x, 0.5 + (index % 3) * 1.1, 1.0, 0.8),
+                QColor(255, 255, 255, alpha),
+            )
+            x += 3.0 + (index % 3)
+            index += 1
+        painter.restore()
+        # A dusty leading edge, not a bright caret: the sprite supplies the
+        # bright chalk contact while it is there, this stays afterwards.
+        painter.fillRect(
+            QRectF(max(0.0, width - 1.5), 0.5, 1.5, height - 1.0),
+            QColor(255, 255, 255, 130),
+        )
+        if width < self.width() - 1:
+            painter.fillRect(QRectF(width + 2, 1.2, 1, 1), QColor(240, 246, 252, 120))
+            painter.fillRect(
+                QRectF(width + 4, height - 2.2, 1, 1), QColor(240, 246, 252, 70)
+            )
 
 
 class ProviderCard(QFrame):
@@ -245,6 +334,11 @@ class ProviderCard(QFrame):
         self._mascot_style = mascot_style
         self._animate_bars = animate_bars
         self._percent_by_label: dict[str, float | None] = {}
+        self._chalk_animation: QVariantAnimation | None = None
+        self._chalk_bar: UsageBar | None = None
+        self._chalk_start_percent = 0.0
+        self._chalk_active = False
+        self._fresh_update = False
         self.setObjectName("card")
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(
@@ -267,9 +361,17 @@ class ProviderCard(QFrame):
         self.plan.hide()
         self.dot = QLabel()
         self.dot.setFixedSize(7, 7)
-        self.mascot = MascotWidget(mascot_style, provider_id, kind or provider_id, self)
+        # A fixed slot keeps the header from reflowing while the mascot is away.
+        self._mascot_slot = QWidget()
+        self._mascot_slot.setFixedSize(30, 20)
+        self._mascot_slot.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.mascot = MascotWidget(
+            mascot_style, provider_id, kind or provider_id, self._mascot_slot
+        )
+        self.mascot.move(0, 0)
         self.mascot.setToolTip(f"{label} mascot")
-        header.addWidget(self.mascot)
+        self._mascot_slot.setToolTip(f"{label} mascot")
+        header.addWidget(self._mascot_slot)
         header.addWidget(self.name)
         header.addWidget(self.plan)
         header.addStretch(1)
@@ -300,6 +402,8 @@ class ProviderCard(QFrame):
     def set_mascot_style(self, style: str) -> None:
         self._mascot_style = style
         self.mascot.set_style(style)
+        if style == "off":
+            self._stop_chalk_draw()
 
     def set_busy(self, busy: bool) -> None:
         self.mascot.set_busy(busy)
@@ -324,6 +428,7 @@ class ProviderCard(QFrame):
         self._runways = dict(runways or {})
         if self._animate_bars and self._mascot_style != "off" and not usage.from_cache:
             self.mascot.adjust()
+        self._fresh_update = not usage.from_cache
         self._render()
 
     def _set_dot(self, color: str) -> None:
@@ -341,6 +446,9 @@ class ProviderCard(QFrame):
                 widget.deleteLater()
 
     def _render(self) -> None:
+        fresh = self._fresh_update
+        self._fresh_update = False
+        self._stop_chalk_draw()
         usage = self._usage
         previous = dict(self._percent_by_label)
         self._clear_body()
@@ -405,6 +513,7 @@ class ProviderCard(QFrame):
                     previous.get(window.label),
                     animate,
                     self._runways.get(window.label) if show_runway else None,
+                    delay=CHALK_DESCEND_MS if fresh else 0,
                 )
             )
         self._percent_by_label = {
@@ -412,6 +521,123 @@ class ProviderCard(QFrame):
             for window in windows
             if window.used_percent() is not None
         }
+        if fresh and animate:
+            # Wait for the new rows to be laid out: mid-_render the bar still
+            # reports its 640px default width and the sprite flies from nowhere.
+            QTimer.singleShot(0, self, self._start_chalk_draw)
+
+    # -- chalkboard drawing -------------------------------------------
+
+    def _mascot_anchor(self) -> QPointF:
+        """The header slot, in card coordinates.
+
+        Deliberately not the mascot's own position: while it is away drawing,
+        its position is the moving target, so using it would make the return
+        leg stand still and snap back at the end.
+        """
+        return QPointF(self._mascot_slot.mapTo(self, QPoint(0, 0)))
+
+    def _chalk_anchor(
+        self, origin: QPoint, width: int, percent: float
+    ) -> QPointF:
+        edge = origin.x() + width * max(0.0, min(100.0, percent)) / 100.0
+        # The chalk tip is at (29, 12) in the sprite: ride the leading edge,
+        # but never let the body leave the card (a 0% fill would put it at -27).
+        left = edge - 27.0
+        left = max(2.0, min(left, float(self.width() - self.mascot.width() - 2)))
+        return QPointF(left, origin.y() - 12.0)
+
+    def _start_chalk_draw(self) -> None:
+        """Send the mascot down to the first bar and let it draw the line."""
+        if not self.isVisible() or self._chalk_active or self._mascot_style == "off":
+            return
+        self.layout().activate()
+        self.body.activate()
+        bars = [bar for bar in self.findChildren(UsageBar) if not bar.isHidden()]
+        bar = next((candidate for candidate in bars if candidate.percent is not None), None)
+        if bar is None:
+            return
+
+        self._chalk_bar = bar
+        self._chalk_start_percent = bar.percent
+        self._chalk_active = True
+        self.mascot.adjust()
+        home = self._mascot_anchor().toPoint()
+        self.mascot.setParent(self)
+        self.mascot.move(home)
+        self.mascot.show()
+        self.mascot.raise_()
+
+        total = CHALK_DESCEND_MS + CHALK_DRAW_MS + CHALK_RETURN_MS
+        animation = QVariantAnimation(self)
+        animation.setStartValue(0.0)
+        animation.setEndValue(float(total))
+        animation.setDuration(total)
+        animation.valueChanged.connect(self._chalk_step)
+        animation.finished.connect(self._finish_chalk_draw)
+        self._chalk_animation = animation
+        animation.start()
+
+    def _chalk_step(self, value: float) -> None:
+        bar = self._chalk_bar
+        if bar is None:
+            return
+        try:
+            origin = bar.mapTo(self, QPoint(0, 0))
+            live = bar.percent
+        except RuntimeError:  # the row was rebuilt under the animation
+            self._finish_chalk_draw()
+            return
+        elapsed = float(value)
+        if elapsed <= CHALK_DESCEND_MS:
+            progress = _ease_out(elapsed / CHALK_DESCEND_MS)
+            start = self._mascot_anchor()
+            target = self._chalk_anchor(origin, bar.width(), self._chalk_start_percent)
+            x = start.x() + (target.x() - start.x()) * progress
+            y = start.y() + (target.y() - start.y()) * progress
+            self.mascot.move(round(x), round(y))
+        elif elapsed <= CHALK_DESCEND_MS + CHALK_DRAW_MS:
+            wobble = math.sin((elapsed - CHALK_DESCEND_MS) / 55.0) * 0.9
+            target = self._chalk_anchor(origin, bar.width(), live)
+            self.mascot.move(round(target.x()), round(target.y() + wobble))
+        else:
+            progress = _ease_in_out(
+                (elapsed - CHALK_DESCEND_MS - CHALK_DRAW_MS) / CHALK_RETURN_MS
+            )
+            start = self._chalk_anchor(origin, bar.width(), live)
+            target = self._mascot_anchor()
+            x = start.x() + (target.x() - start.x()) * progress
+            y = start.y() + (target.y() - start.y()) * progress
+            self.mascot.move(round(x), round(y))
+
+    def _restore_mascot(self) -> None:
+        if self.mascot.parentWidget() is not self._mascot_slot:
+            self.mascot.setParent(self._mascot_slot)
+            self.mascot.move(0, 0)
+        self.mascot.setVisible(self._mascot_style != "off")
+
+    def _finish_chalk_draw(self) -> None:
+        animation = self._chalk_animation
+        self._chalk_animation = None
+        if animation is not None:
+            animation.deleteLater()
+        if not self._chalk_active:
+            return
+        self._chalk_active = False
+        self._chalk_bar = None
+        self._restore_mascot()
+
+    def _stop_chalk_draw(self) -> None:
+        animation = self._chalk_animation
+        self._chalk_animation = None
+        if animation is not None:
+            animation.stop()
+            animation.deleteLater()
+        if not self._chalk_active:
+            return
+        self._chalk_active = False
+        self._chalk_bar = None
+        self._restore_mascot()
 
     @staticmethod
     def _worst_window(windows: list[UsageWindow]) -> UsageWindow:
@@ -431,6 +657,7 @@ class ProviderCard(QFrame):
         start_percent: float | None = None,
         animate: bool = False,
         runway: QuotaRunway | None = None,
+        delay: int = 0,
     ) -> QWidget:
         row = QWidget()
         layout = QVBoxLayout(row)
@@ -454,11 +681,13 @@ class ProviderCard(QFrame):
         if not window.unlimited:
             percent = window.used_percent()
             bar = UsageBar()
+            bar.set_chalk(self._mascot_style != "off")
             bar.set_value(
                 percent,
                 bar_color(percent),
                 start=start_percent if start_percent is not None else 0.0,
                 animate=animate,
+                delay=delay if animate else 0,
             )
             layout.addWidget(bar)
 
