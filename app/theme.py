@@ -18,6 +18,29 @@ COLORS = {
 }
 
 
+def rgba(color: str, alpha: int) -> str:
+    """A palette entry as QSS rgba(), so one colour has one definition."""
+    value = COLORS.get(color, color).lstrip("#")
+    red, green, blue = (int(value[index : index + 2], 16) for index in (0, 2, 4))
+    return f"rgba({red}, {green}, {blue}, {alpha})"
+
+
+def translucent_stylesheet(panel_alpha: int = 150, card_alpha: int = 188) -> str:
+    """Window-local override that lets the desktop show through the widget."""
+    return f"""
+    QFrame#panel {{
+        background-color: {rgba("panel", panel_alpha)};
+        border: 1px solid {rgba("border", 200)};
+        border-radius: 15px;
+    }}
+    QFrame#card {{
+        background-color: {rgba("card", card_alpha)};
+        border: 1px solid {rgba("border", 190)};
+        border-radius: 10px;
+    }}
+    """
+
+
 def stylesheet() -> str:
     return f"""
     QWidget {{

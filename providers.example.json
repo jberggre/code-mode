@@ -6,6 +6,8 @@
     "mascots": "cli",
     "compact": false,
     "expand_on_hover": false,
+    "collapse_on_leave": false,
+    "transparent": false,
     "show_remaining": false,
     "hide_unlimited": false,
     "runway": true,

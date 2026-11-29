@@ -84,6 +84,18 @@ class SettingsDialog(QDialog):
         )
         self._add_check(
             form,
+            "collapse_on_leave",
+            "Collapse when the pointer leaves",
+            "Shrink to the title bar while the pointer is away; hover the title bar to open it again.",
+        )
+        self._add_check(
+            form,
+            "transparent",
+            "Transparent background",
+            "Let the desktop and windows behind the widget show through the panel and cards.",
+        )
+        self._add_check(
+            form,
             "show_remaining",
             "Show remaining",
             "Read allowances as what is left instead of what is used.",

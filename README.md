@@ -84,9 +84,11 @@ object of `providers.json`, so the same switches can be set by hand.
 | **Refresh automatically** | Poll every provider on the chosen interval. Off means only the Ping button and other explicit refresh actions fetch. |
 | **Refresh every** | Polling interval when automatic refresh is on (1, 5, 15, 30 or 60 minutes). |
 | **Always on top** | Keep the widget above other windows (also in the tray menu). |
-| **Mascots** | Off, provider CLI mascots, or random critters. They sleep between pings and wake to adjust the bars. |
+| **Mascots** | Off, provider CLI mascots, or random critters. They sleep between pings, then climb down and draw the new bars in chalk. |
 | **Compact cards** | Show only each provider's tightest quota window. |
 | **Expand on hover** | In compact mode, reveal every window while the pointer is over the widget. |
+| **Collapse when the pointer leaves** | Shrink to the title bar 450 ms after the pointer leaves, and open again when it hovers the title bar. Menus and dialogs are ignored. |
+| **Transparent background** | Let the desktop and windows behind the widget show through the panel and cards. |
 | **Show remaining** | Read allowances as what is left instead of what is used. |
 | **Hide unlimited rows** | Drop Chat/Completions-style rows that have no limit. |
 | **Quota runway** | Add a local forecast under a window when recent readings show it is likely to run out before its reset. |
@@ -254,6 +256,8 @@ Then add an entry:
     "mascots": "cli",
     "compact": false,
     "expand_on_hover": false,
+    "collapse_on_leave": false,
+    "transparent": false,
     "show_remaining": false,
     "hide_unlimited": false,
     "runway": true,

@@ -65,6 +65,11 @@ DASHBOARD_URLS = {
 }
 
 
+def cursor_inside(window: QWidget) -> bool:
+    """Whether the pointer is over the window, used by hover and collapse."""
+    return window.frameGeometry().contains(QCursor.pos())
+
+
 def bar_color(percent: float | None) -> QColor:
     if percent is None:
         return QColor(STYLES["muted"])
@@ -581,6 +586,7 @@ class UsageWidget(QWidget):
         self._last_refresh: datetime | None = None
         self._hovered = False
         self._auto_hidden = False
+        self._auto_collapsed = False
         self._started = False
         self._shutdown = False
         self._local_api_error = ""
@@ -678,6 +684,11 @@ class UsageWidget(QWidget):
         self._fit_timer.setInterval(0)
         self._fit_timer.timeout.connect(self._fit)
 
+        self._collapse_timer = QTimer(self)
+        self._collapse_timer.setSingleShot(True)
+        self._collapse_timer.setInterval(450)
+        self._collapse_timer.timeout.connect(self._auto_collapse)
+
         self._mascot_timer = QTimer(self)
         self._mascot_timer.setInterval(110)
         self._mascot_timer.timeout.connect(self._tick_mascots)
@@ -706,6 +717,7 @@ class UsageWidget(QWidget):
         collapsed = str(self.settings.value("collapsed", "0")).lower() in ("1", "true")
         self._set_collapsed(collapsed, save=False)
         self._apply_compact()
+        self._apply_transparency()
         self._update_footer()
         self._update_refresh_button()
 
@@ -857,6 +869,8 @@ class UsageWidget(QWidget):
         self.title_bar.collapse_button.setText("▸" if collapsed else "▾")
         self.title_bar.collapse_button.setToolTip("Expand" if collapsed else "Collapse")
         if save:
+            # An explicit choice wins over the pointer-leave behaviour.
+            self._auto_collapsed = False
             self.settings.setValue("collapsed", "1" if collapsed else "0")
         self._fit()
 
@@ -879,6 +893,11 @@ class UsageWidget(QWidget):
             if card is not None:
                 card.set_compact(self._compact_for(spec))
         self._schedule_fit()
+
+    def _apply_transparency(self) -> None:
+        self.setStyleSheet(
+            theme.translucent_stylesheet() if self.options.get("transparent") else ""
+        )
 
     def _apply_mascots(self) -> None:
         style = str(self.options.get("mascots") or "off")
@@ -904,10 +923,15 @@ class UsageWidget(QWidget):
 
     def showEvent(self, event) -> None:  # noqa: N802 (Qt API)
         super().showEvent(event)
+        if self._auto_collapsed:
+            # Summoning the widget (tray, hotkey) opens it again.
+            self._auto_collapsed = False
+            self._set_collapsed(False, save=False)
         self._sync_mascot_timer()
 
     def hideEvent(self, event) -> None:  # noqa: N802 (Qt API)
         super().hideEvent(event)
+        self._collapse_timer.stop()
         self._mascot_timer.stop()
 
     def _hover_expand_enabled(self) -> bool:
@@ -917,21 +941,68 @@ class UsageWidget(QWidget):
             for spec in self._specs
         )
 
+    def _hover_tracking_enabled(self) -> bool:
+        return self._hover_expand_enabled() or bool(self.options.get("collapse_on_leave"))
+
+    def _auto_collapse_enabled(self) -> bool:
+        return bool(self.options.get("collapse_on_leave")) and not self._shutdown
+
     def eventFilter(self, obj, event) -> bool:  # noqa: N802 (Qt API)
         if (
             event.type() in (QEvent.Type.Enter, QEvent.Type.Leave)
             and isinstance(obj, QWidget)
             and obj.window() is self
-            and self._hover_expand_enabled()
+            and self._hover_tracking_enabled()
         ):
-            inside = self.frameGeometry().contains(QCursor.pos())
-            if event.type() == QEvent.Type.Enter and inside and not self._hovered:
-                self._hovered = True
-                self._apply_compact()
-            elif event.type() == QEvent.Type.Leave and self._hovered and not inside:
-                self._hovered = False
-                self._apply_compact()
+            inside = cursor_inside(self)
+            if event.type() == QEvent.Type.Enter and inside:
+                self._collapse_timer.stop()
+                if self._auto_collapsed:
+                    self._auto_collapsed = False
+                    self._set_collapsed(False, save=False)
+                if not self._hovered and self._hover_expand_enabled():
+                    self._hovered = True
+                    self._apply_compact()
+            elif event.type() == QEvent.Type.Leave and not inside:
+                if self._hovered:
+                    self._hovered = False
+                    self._apply_compact()
+                self._schedule_auto_collapse()
         return super().eventFilter(obj, event)
+
+    def _schedule_auto_collapse(self) -> None:
+        """Start a short grace period before collapsing a left-behind widget."""
+        if not self._auto_collapse_enabled() or not self.isVisible():
+            return
+        if not self.scroll.isVisible():
+            return
+        if QApplication.activePopupWidget() is not None:
+            return
+        if QApplication.activeModalWidget() is not None:
+            return
+        self._collapse_timer.start()
+
+    def _auto_collapse(self) -> None:
+        if not self._auto_collapse_enabled() or not self.isVisible():
+            return
+        if not self.scroll.isVisible() or cursor_inside(self):
+            return
+        if QApplication.activePopupWidget() is not None:
+            return
+        if QApplication.activeModalWidget() is not None:
+            return
+        self._auto_collapsed = True
+        self._hovered = False
+        self._apply_compact()
+        self._set_collapsed(True, save=False)
+
+    def _apply_collapse_setting(self) -> None:
+        if self.options.get("collapse_on_leave"):
+            return
+        self._collapse_timer.stop()
+        if self._auto_collapsed:
+            self._auto_collapsed = False
+            self._set_collapsed(False, save=False)
 
     # -- data -----------------------------------------------------------
 
@@ -1333,6 +1404,8 @@ class UsageWidget(QWidget):
 
         self._build_cards()
         self._apply_mascots()
+        self._apply_transparency()
+        self._apply_collapse_setting()
         self._apply_auto_refresh()
         self._update_tray()
 
@@ -1381,6 +1454,7 @@ class UsageWidget(QWidget):
         self._timer.stop()
         self._age_timer.stop()
         self._fit_timer.stop()
+        self._collapse_timer.stop()
         self._mascot_timer.stop()
         self._fullscreen_timer.stop()
         self._hotkey.unregister()
