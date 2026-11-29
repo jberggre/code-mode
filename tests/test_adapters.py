@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import os
+import tempfile
 import unittest
 from datetime import timezone
+from pathlib import Path
+from unittest import mock
 
 from app.adapters import antigravity, claude, copilot, freebuff
 from app.adapters.base import ProviderError, num, parse_iso, standard_usage
@@ -100,6 +104,20 @@ class FreebuffTests(unittest.TestCase):
         self.assertAlmostEqual(usage.windows[0].used_percent(), 100 / 3)
         self.assertIsNotNone(usage.windows[0].resets_at)
 
+    def test_keychain_fallback_when_file_has_no_token(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "credentials.json"
+            path.write_text('{"default": {"tokenStore": "keychain"}}', encoding="utf-8")
+            spec = {"token_file": str(path)}
+            with (
+                mock.patch.dict(os.environ, {"FREEBUFF_TOKEN": "", "CODEBUFF_TOKEN": ""}),
+                mock.patch("app.adapters.freebuff.read_keychain", return_value="keychain-token") as reader,
+            ):
+                token, source = freebuff._resolve(spec)
+        self.assertEqual(token, "keychain-token")
+        self.assertEqual(source, "OS keychain (freebuff-cli)")
+        reader.assert_called_once()
+
     def test_free_windows_fallback(self):
         usage = freebuff.parse(
             {
@@ -152,9 +170,89 @@ class AntigravityTests(unittest.TestCase):
         self.assertAlmostEqual(usage.windows[2].used_percent(), 75.0)
         self.assertAlmostEqual(usage.windows[3].used_percent(), 0.0)
 
+    def test_keychain_fallback_reads_nested_session(self):
+        with tempfile.TemporaryDirectory() as directory:
+            spec = {"token_file": str(Path(directory) / "missing-token")}
+            secret = '{"token": {"access_token": "access", "refresh_token": "refresh"}}'
+            with (
+                mock.patch.dict(os.environ, {"ANTIGRAVITY_ACCESS_TOKEN": ""}),
+                mock.patch("app.adapters.antigravity.read_keychain", return_value=secret),
+            ):
+                session, source = antigravity._session_with_source(spec)
+        self.assertEqual(session["access_token"], "access")
+        self.assertEqual(session["refresh_token"], "refresh")
+        self.assertEqual(source, "OS keychain (gemini/antigravity)")
+
     def test_no_buckets_is_an_error(self):
         with self.assertRaises(ProviderError):
             antigravity.parse({"response": {"groups": []}})
+
+    def test_expired_token_is_detected_from_keychain_expiry(self):
+        self.assertTrue(
+            antigravity._expired(
+                {
+                    "access_token": "stale",
+                    "expiry": "2020-11-29T09:37:53.637006069-07:00",
+                }
+            )
+        )
+        self.assertFalse(
+            antigravity._expired(
+                {"access_token": "fresh", "expiry": "2999-01-01T00:00:00Z"}
+            )
+        )
+        self.assertFalse(antigravity._expired({"access_token": "no-expiry"}))
+
+    def test_expired_keychain_session_is_renewed_through_agy(self):
+        stale = '{"token": {"access_token": "stale", "refresh_token": "refresh", "expiry": "2020-01-01T00:00:00Z"}}'
+        fresh = '{"token": {"access_token": "fresh", "refresh_token": "refresh", "expiry": "2999-01-01T00:00:00Z"}}'
+        payload = {
+            "response": {
+                "groups": [
+                    {
+                        "buckets": [
+                            {"bucketId": "gemini-5h", "remainingFraction": 0.5}
+                        ]
+                    }
+                ]
+            }
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            spec = {"token_file": str(Path(directory) / "missing-token")}
+            with (
+                mock.patch.dict(os.environ, {"ANTIGRAVITY_ACCESS_TOKEN": ""}),
+                mock.patch(
+                    "app.adapters.antigravity.read_keychain",
+                    side_effect=[stale, fresh],
+                ),
+                mock.patch("app.adapters.antigravity._last_agy_attempt", None),
+                mock.patch("app.adapters.antigravity.subprocess.run") as runner,
+                mock.patch(
+                    "app.adapters.antigravity._quota", return_value=payload
+                ) as quota,
+            ):
+                usage = antigravity.fetch(spec)
+        self.assertEqual([w.label for w in usage.windows], ["Gemini · 5h"])
+        self.assertAlmostEqual(usage.windows[0].used_percent(), 50.0)
+        # A fixed, shell-free command; the token never reaches argv.
+        self.assertEqual(runner.call_args.args[0], ["agy", "models"])
+        self.assertNotIn("shell", runner.call_args.kwargs)
+        self.assertEqual(quota.call_args.args[0], "fresh")
+
+    def test_agy_fallback_can_be_disabled(self):
+        self.assertEqual(antigravity._agy_command({"agy_refresh": False}), [])
+        self.assertEqual(
+            antigravity._agy_command({"agy_command": "/opt/bin/agy"}),
+            ["/opt/bin/agy"],
+        )
+        with mock.patch("app.adapters.antigravity._refresh_via_agy") as refresh:
+            renewed = antigravity._renew(
+                {"access_token": "expired"},
+                {"type": "antigravity"},
+                allow_agy=False,
+            )
+        self.assertIsNone(renewed)
+        refresh.assert_not_called()
 
 
 class CustomShapeTests(unittest.TestCase):

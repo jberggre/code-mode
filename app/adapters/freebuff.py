@@ -24,6 +24,7 @@ from .base import (
     parse_iso,
     request_json,
 )
+from .keychain import read_keychain
 
 USAGE_URL = "https://www.codebuff.com/api/v1/freebuff/session"
 CREDENTIALS = Path.home() / ".config" / "manicode" / "credentials.json"
@@ -39,6 +40,14 @@ def _credential_path(config: dict) -> Path:
     return Path(os.path.expanduser(str(config.get("token_file") or CREDENTIALS)))
 
 
+def _keychain_token(path: Path) -> str | None:
+    return read_keychain(
+        "freebuff-cli",
+        str(path),
+        attributes={"service": "freebuff-cli", "account": str(path)},
+    )
+
+
 def _resolve(config: dict) -> tuple[str, str]:
     token = str(config.get("token") or "").strip()
     if token:
@@ -48,10 +57,20 @@ def _resolve(config: dict) -> tuple[str, str]:
         if value:
             return value, f"environment ({variable})"
     path = _credential_path(config)
-    payload = load_json(path)
+    file_error = None
+    try:
+        payload = load_json(path)
+    except ProviderError as exc:
+        payload = None
+        file_error = exc
     token = find_string(payload, ("authToken", "accessToken", "access_token", "token", "apiKey"))
     if token:
         return token, display_path(path)
+    token = _keychain_token(path)
+    if token:
+        return token, "OS keychain (freebuff-cli)"
+    if file_error is not None:
+        raise file_error
     raise NotConfigured("Freebuff is not signed in", SIGN_IN_HINT)
 
 

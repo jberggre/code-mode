@@ -157,10 +157,10 @@ two readings spanning ten minutes; until then the card simply omits the runway.
 
 | Provider | Credential it reads | Quota source |
 | --- | --- | --- |
-| **Freebuff** | `~/.config/manicode/credentials.json` (Freebuff/Codebuff CLI), or `FREEBUFF_TOKEN` | `www.codebuff.com/api/v1/freebuff/session` — today, 5-day, plan period, premium sessions |
+| **Freebuff** | `~/.config/manicode/credentials.json` (Freebuff/Codebuff CLI), its OS keychain entry, or `FREEBUFF_TOKEN` | `www.codebuff.com/api/v1/freebuff/session` — today, 5-day, plan period, premium sessions |
 | **GitHub Copilot** | `gh auth token` (GitHub CLI), or `GITHUB_COPILOT_TOKEN` | `api.github.com/copilot_internal/user` — premium requests, chat, completions |
 | **Claude** | `~/.claude/.credentials.json` (Claude Code), or `CLAUDE_CODE_OAUTH_TOKEN` | `api.anthropic.com/api/oauth/usage` — 5-hour session, week, model weeks, extra usage |
-| **Antigravity** | `~/.gemini/antigravity-cli/antigravity-oauth-token`, or `ANTIGRAVITY_ACCESS_TOKEN` | `cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary` — Gemini and Claude/GPT 5-hour + weekly buckets |
+| **Antigravity** | `~/.gemini/antigravity-cli/antigravity-oauth-token`, its OS keychain entry, or `ANTIGRAVITY_ACCESS_TOKEN` | `cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary` — Gemini and Claude/GPT 5-hour + weekly buckets |
 | **Codex** | `~/.codex/auth.json` (Codex CLI), or `CODEX_ACCESS_TOKEN` + `CODEX_ACCOUNT_ID` | `chatgpt.com/backend-api/wham/usage` — 5-hour, weekly, model-specific and code-review limits |
 | **Cursor** | `%APPDATA%\Cursor\User\globalStorage\state.vscdb` → `cursorAuth/accessToken` (same path shape on macOS/Linux), or `CURSOR_SESSION_TOKEN` | `api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage` — total, Auto, API and on-demand usage |
 
@@ -179,11 +179,17 @@ read-only. The token is short-lived; if the card says it expired, open Cursor
 dashboard RPC and falls back to its legacy request-count endpoint only when the
 newer route is unavailable.
 
-**Antigravity** access tokens last about an hour. If the saved token file also
-contains its OAuth client id/secret, the widget refreshes the token itself;
-otherwise open Antigravity (or run `agy` and `/usage`) and press ↻. On Windows
-the session may live in the OS credential store instead of that file; in that
-case set `token` or `ANTIGRAVITY_ACCESS_TOKEN` for the provider.
+**Antigravity** access tokens last about an hour. If the saved session also
+contains its OAuth client id/secret, the widget refreshes the token itself. The
+keychain copy usually does not, so CodeMode asks the official `agy` CLI to renew
+it: after an expiry or a rejected token it runs `agy models` (read-only, no
+shell, output discarded, 25-second timeout) at most once every five minutes,
+then re-reads the keychain entry and retries. Set `"agy_refresh": false` on the
+provider to turn that off, or `"agy_command"` to point at a different agy
+binary. If agy cannot renew the session, the card says the sign-in expired and
+running `agy` once fixes it. On Linux and Windows the session may live in the OS
+credential store instead of the token file; CodeMode reads the keychain entry
+when the `keyring` package is available.
 
 **Freebuff** quota only appears once the account reports an allowance; a card
 with "Freebuff reported no quota" means the session endpoint had no windows.
@@ -258,8 +264,9 @@ Then add an entry:
 Per-provider keys: `type` (required), `label`, `id`, `enabled`, `token`,
 `token_file`, `options` (display overrides), and for `http`/`command`,
 `url`/`command`, `headers`, `timeout`. Codex also accepts `account_id`; Cursor
-accepts `plan` as a display override. `CODEMODE_CONFIG` or `--config` points
-the app at a different file.
+accepts `plan` as a display override; Antigravity accepts `agy_refresh` (set
+`false` to never launch `agy`) and `agy_command` (default `agy`).
+`CODEMODE_CONFIG` or `--config` points the app at a different file.
 
 Tokens pasted into `providers.json` stay local — the file is git-ignored — but
 prefer the environment variables or the files the CLIs already write.
