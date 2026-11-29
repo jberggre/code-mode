@@ -1078,17 +1078,23 @@ class UsageWidget(QWidget):
     ) -> None:
         if not self.options.get("alerts") or not self.options.get("runway", True):
             return
+        warnings = []
         for window in usage.windows:
             forecast = runways.get(window.label)
-            if forecast is None or not forecast.before_reset:
+            if forecast is None or not forecast.before_reset or window.resets_at is None:
                 continue
-            reset = window.resets_at.astimezone(timezone.utc).isoformat()
-            key = f"{usage.provider_id}|{window.label}|{reset}|runway"
-            if key in self._alerted:
-                continue
-            self._alerted.add(key)
-            self._persist_alerts()
-            self._notify(f"{usage.label}: {window.label}", forecast.summary())
+            eta = forecast.eta_seconds
+            warnings.append((eta if eta is not None else float("inf"), window, forecast))
+        if not warnings:
+            return
+        _, window, forecast = min(warnings, key=lambda item: item[0])
+        reset = window.resets_at.astimezone(timezone.utc).isoformat()
+        key = f"{usage.provider_id}|{reset}|runway"
+        if key in self._alerted:
+            return
+        self._alerted.add(key)
+        self._persist_alerts()
+        self._notify(f"{usage.label}: {window.label}", forecast.summary())
 
     def _notify(self, title: str, body: str) -> None:
         if self.tray is not None and self.tray.isVisible():
