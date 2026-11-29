@@ -14,8 +14,10 @@ from pathlib import Path
 
 from ..model import ProviderUsage, UsageWindow
 from .base import (
+    CredentialReport,
     NotConfigured,
     ProviderError,
+    display_path,
     find_string,
     load_json,
     num,
@@ -25,6 +27,7 @@ from .base import (
 
 USAGE_URL = "https://www.codebuff.com/api/v1/freebuff/session"
 CREDENTIALS = Path.home() / ".config" / "manicode" / "credentials.json"
+ENV_VARS = ("FREEBUFF_TOKEN", "CODEBUFF_TOKEN")
 
 SIGN_IN_HINT = (
     "Open Freebuff or the Freebuff CLI once so it signs in, "
@@ -32,20 +35,37 @@ SIGN_IN_HINT = (
 )
 
 
-def _token(config: dict) -> str:
+def _credential_path(config: dict) -> Path:
+    return Path(os.path.expanduser(str(config.get("token_file") or CREDENTIALS)))
+
+
+def _resolve(config: dict) -> tuple[str, str]:
     token = str(config.get("token") or "").strip()
     if token:
-        return token
-    for variable in ("FREEBUFF_TOKEN", "CODEBUFF_TOKEN"):
+        return token, "providers.json token"
+    for variable in ENV_VARS:
         value = os.environ.get(variable, "").strip()
         if value:
-            return value
-    path = Path(os.path.expanduser(str(config.get("token_file") or CREDENTIALS)))
+            return value, f"environment ({variable})"
+    path = _credential_path(config)
     payload = load_json(path)
     token = find_string(payload, ("authToken", "accessToken", "access_token", "token", "apiKey"))
     if token:
-        return token
+        return token, display_path(path)
     raise NotConfigured("Freebuff is not signed in", SIGN_IN_HINT)
+
+
+def _token(config: dict) -> str:
+    return _resolve(config)[0]
+
+
+def diagnose(config: dict) -> CredentialReport:
+    path = display_path(_credential_path(config))
+    try:
+        _, source = _resolve(config)
+    except ProviderError as exc:
+        return CredentialReport.from_error(exc, path)
+    return CredentialReport("ready", source, "CLI session token found")
 
 
 def _plan(payload: dict, subscription) -> str:
@@ -123,7 +143,7 @@ def fetch(config: dict) -> ProviderUsage:
     except NotConfigured:
         raise
     except ProviderError as exc:
-        if "HTTP 401" in exc.message or "HTTP 403" in exc.message:
-            raise NotConfigured("Freebuff sign-in rejected", SIGN_IN_HINT) from None
+        if exc.auth_failed:
+            raise NotConfigured("Freebuff sign-in rejected", SIGN_IN_HINT, status=exc.status) from None
         raise
     return parse(payload)

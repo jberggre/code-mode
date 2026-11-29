@@ -152,6 +152,16 @@ def stylesheet() -> str:
         min-width: 62px;
     }}
     QDialogButtonBox QPushButton:hover {{ border-color: #3d4856; }}
+    QPushButton#secondaryButton {{
+        background-color: {COLORS["card"]};
+        color: {COLORS["text"]};
+        border: 1px solid #2a323d;
+        border-radius: 6px;
+        padding: 5px 10px;
+        font-size: 11px;
+        text-align: left;
+    }}
+    QPushButton#secondaryButton:hover {{ border-color: #3d4856; }}
     QDialogButtonBox QPushButton#primaryButton {{
         background-color: {COLORS["accent"]};
         border-color: {COLORS["accent"]};

@@ -11,7 +11,46 @@ usage shape, and any other provider can live in the widget:
 from __future__ import annotations
 
 from ..model import ProviderUsage
-from .base import NotConfigured, num, request_json, run_json_command, standard_usage
+from .base import (
+    CredentialReport,
+    NotConfigured,
+    num,
+    request_json,
+    run_json_command,
+    standard_usage,
+)
+
+
+def diagnose_http(config: dict) -> CredentialReport:
+    url = str(config.get("url") or "").strip()
+    if not url:
+        return CredentialReport(
+            "error",
+            "HTTP endpoint",
+            "No URL configured",
+            'Add "url" to this provider in providers.json.',
+        )
+    return CredentialReport(
+        "not-applicable",
+        "HTTP endpoint",
+        "Credentials, if any, are defined in this provider's headers/token.",
+    )
+
+
+def diagnose_command(config: dict) -> CredentialReport:
+    command = str(config.get("command") or "").strip()
+    if not command:
+        return CredentialReport(
+            "error",
+            "Command",
+            "No command configured",
+            'Add "command" to this provider in providers.json.',
+        )
+    return CredentialReport(
+        "not-applicable",
+        "Command",
+        "Credentials, if any, are supplied by the command itself.",
+    )
 
 
 def fetch_http(config: dict) -> ProviderUsage:

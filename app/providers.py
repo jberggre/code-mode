@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 from .adapters import antigravity, claude, codex, copilot, cursor, custom, freebuff
-from .adapters.base import ProviderError
+from .adapters.base import ProviderError, sanitize_detail
 from .model import ProviderUsage
 
 DEFAULT_LABELS = {
@@ -65,10 +65,12 @@ def fetch_provider(spec: dict) -> ProviderUsage:
     except ProviderError as exc:
         usage = ProviderUsage(provider_id=provider_id, label=label, error=exc.message, hint=exc.hint)
     except Exception as exc:  # never let one provider blank the whole refresh
+        detail = sanitize_detail(f"{type(exc).__name__}: {exc}") or "No detail available."
         usage = ProviderUsage(
             provider_id=provider_id,
             label=label,
-            error=f"Unexpected error: {exc}",
+            error=f"Unexpected error: {detail}",
+            hint="Run `python -m app.main --diagnose` to check local credentials.",
         )
     usage.provider_id = provider_id
     usage.label = label

@@ -3,12 +3,23 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 
 from .config import ConfigError, config_path, load_config
 from .demo import demo_usages
+from .diagnostics import diagnose_config, format_diagnostics
 from .model import format_reset, window_value
 from .providers import fetch_provider
+
+
+def run_diagnose(config: dict, as_json: bool = False) -> int:
+    diagnostics = diagnose_config(config)
+    if as_json:
+        print(json.dumps([item.as_dict() for item in diagnostics], indent=2))
+    else:
+        print(format_diagnostics(diagnostics))
+    return 0
 
 
 def run_check(config: dict) -> int:
@@ -36,16 +47,24 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--config", help="path to providers.json")
     parser.add_argument("--check", action="store_true", help="print each provider's usage and exit")
+    parser.add_argument(
+        "--diagnose",
+        action="store_true",
+        help="check local credentials without contacting providers and exit",
+    )
+    parser.add_argument("--json", action="store_true", help="machine-readable --diagnose output")
     parser.add_argument("--render", metavar="PNG", help="render the widget with sample data and exit")
     parser.add_argument("--hidden", action="store_true", help="start in the tray without showing the window")
     args = parser.parse_args(argv)
 
-    if args.check:
+    if args.check or args.diagnose:
         try:
             config = load_config(args.config)
         except ConfigError as exc:
             print(f"Config error: {exc}", file=sys.stderr)
             return 2
+        if args.diagnose:
+            return run_diagnose(config, as_json=args.json)
         return run_check(config)
 
     from PySide6.QtWidgets import QApplication, QMessageBox

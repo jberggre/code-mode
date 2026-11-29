@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMessageBox,
+    QPushButton,
     QScrollArea,
     QSpinBox,
     QVBoxLayout,
@@ -30,10 +31,12 @@ class SettingsDialog(QDialog):
         always_on_top: bool,
         on_save,
         parent=None,
+        on_diagnose=None,
     ):
         super().__init__(parent)
         self._options = normalise_options(options)
         self._on_save = on_save
+        self._on_diagnose = on_diagnose
         self.checks: dict[str, QCheckBox] = {}
 
         self.setWindowTitle("CodeMode settings")
@@ -215,6 +218,20 @@ class SettingsDialog(QDialog):
             for widget in (self.autostart, self.hotkey, self._fullscreen_check):
                 widget.setToolTip("Windows only")
 
+        self._section(form, "DIAGNOSTICS")
+        diagnose_hint = QLabel(
+            "Check which credential files and CLIs CodeMode can see. This does not contact a provider or use quota."
+        )
+        diagnose_hint.setObjectName("hintText")
+        diagnose_hint.setWordWrap(True)
+        form.addWidget(diagnose_hint)
+        self.diagnose_button = QPushButton("Check local credentials")
+        self.diagnose_button.setObjectName("secondaryButton")
+        self.diagnose_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.diagnose_button.setEnabled(self._on_diagnose is not None)
+        self.diagnose_button.clicked.connect(self._diagnose)
+        form.addWidget(self.diagnose_button)
+
         form.addStretch(1)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -286,6 +303,22 @@ class SettingsDialog(QDialog):
             "refresh_minutes": int(self.interval.currentData()),
             "always_on_top": self.always_on_top.isChecked(),
         }
+
+    def _diagnose(self) -> None:
+        if self._on_diagnose is None:
+            return
+        try:
+            report = self._on_diagnose()
+        except Exception as exc:
+            QMessageBox.critical(self, "CodeMode diagnostics", f"Could not check credentials: {exc}")
+            return
+        box = QMessageBox(self)
+        box.setWindowTitle("CodeMode diagnostics")
+        box.setIcon(QMessageBox.Icon.Information)
+        box.setText("Local credentials")
+        box.setInformativeText(report or "No providers are configured.")
+        box.setStandardButtons(QMessageBox.StandardButton.Ok)
+        box.exec()
 
     def _save(self) -> None:
         values = self._values()

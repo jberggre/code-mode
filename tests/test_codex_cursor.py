@@ -51,6 +51,14 @@ class CodexTests(unittest.TestCase):
         with self.assertRaises(ProviderError):
             codex.parse({"plan_type": "free", "rate_limit": None})
 
+    def test_explicit_token_survives_a_malformed_auth_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "auth.json"
+            path.write_text("{ not json", encoding="utf-8")
+            token, account = codex._credentials({"token": "token", "token_file": path})
+        self.assertEqual(token, "token")
+        self.assertEqual(account, "")
+
     def test_reads_token_account_and_id_token_claim(self):
         id_token = "x." + (
             __import__("base64").urlsafe_b64encode(

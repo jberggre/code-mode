@@ -270,6 +270,18 @@ with the same errors the cards would show. `--render out.png` draws the widget
 with sample data (useful for a screenshot without an account) and ignores the
 cache. `--hidden` starts in the tray without showing the window.
 
+To check the local credential sources without contacting a provider, run:
+
+```powershell
+.venv\Scripts\python -m app.main --diagnose
+.venv\Scripts\python -m app.main --diagnose --json
+```
+
+This reports whether each provider's token file, environment variable, `gh`
+session or Cursor state database is present and readable. It never prints the
+token itself and never uses quota. The settings dialog has the same check under
+**Diagnostics** with a **Check local credentials** button.
+
 ## Tests
 
 ```powershell

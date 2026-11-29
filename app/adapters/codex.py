@@ -16,9 +16,11 @@ from pathlib import Path
 
 from ..model import ProviderUsage, UsageWindow
 from .base import (
+    CredentialReport,
     NotConfigured,
     ProviderError,
     clamp,
+    display_path,
     load_json,
     num,
     parse_iso,
@@ -27,6 +29,8 @@ from .base import (
 
 USAGE_URL = "https://chatgpt.com/backend-api/wham/usage"
 AUTH_FILE = Path.home() / ".codex" / "auth.json"
+ENV_VARS = ("CODEX_ACCESS_TOKEN", "CHATGPT_ACCESS_TOKEN")
+ACCOUNT_ENV_VAR = "CODEX_ACCOUNT_ID"
 
 SIGN_IN_HINT = (
     "Run `codex login` once on this machine so it saves a ChatGPT session, "
@@ -44,40 +48,72 @@ def _jwt_claims(token: str) -> dict:
     return payload if isinstance(payload, dict) else {}
 
 
-def _credentials(config: dict) -> tuple[str, str]:
+def _auth_path(config: dict) -> Path:
+    return Path(os.path.expanduser(str(config.get("token_file") or AUTH_FILE)))
+
+
+def _credentials_with_source(config: dict) -> tuple[str, str, str]:
     token = str(config.get("token") or "").strip()
     account = str(config.get("account_id") or "").strip()
+    source = "providers.json token" if token else ""
     if not token:
-        for variable in ("CODEX_ACCESS_TOKEN", "CHATGPT_ACCESS_TOKEN"):
+        for variable in ENV_VARS:
             value = os.environ.get(variable, "").strip()
             if value:
                 token = value
+                source = f"environment ({variable})"
                 break
     if not account:
-        account = os.environ.get("CODEX_ACCOUNT_ID", "").strip()
+        account = os.environ.get(ACCOUNT_ENV_VAR, "").strip()
 
+    path = _auth_path(config)
+    payload = {}
     if not token or not account:
-        path = Path(os.path.expanduser(str(config.get("token_file") or AUTH_FILE)))
-        payload = load_json(path) or {}
-        if isinstance(payload, dict):
-            tokens = payload.get("tokens") if isinstance(payload.get("tokens"), dict) else {}
+        try:
+            payload = load_json(path) or {}
+        except ProviderError:
+            # A supplied token is usable without a readable CLI auth file; the
+            # file is only consulted to fill in a missing account id.
             if not token:
-                token = str(tokens.get("access_token") or payload.get("access_token") or "").strip()
-            if not account:
-                account = str(
-                    tokens.get("account_id")
-                    or payload.get("account_id")
-                    or ""
-                ).strip()
-            if not account:
-                id_token = str(tokens.get("id_token") or payload.get("id_token") or "")
-                auth = _jwt_claims(id_token).get("https://api.openai.com/auth")
-                if isinstance(auth, dict):
-                    account = str(auth.get("chatgpt_account_id") or "").strip()
+                raise
+    if isinstance(payload, dict):
+        tokens = payload.get("tokens") if isinstance(payload.get("tokens"), dict) else {}
+        if not token:
+            token = str(tokens.get("access_token") or payload.get("access_token") or "").strip()
+        if token and not source:
+            source = display_path(path)
+        if not account:
+            account = str(
+                tokens.get("account_id")
+                or payload.get("account_id")
+                or ""
+            ).strip()
+        if not account:
+            id_token = str(tokens.get("id_token") or payload.get("id_token") or "")
+            auth = _jwt_claims(id_token).get("https://api.openai.com/auth")
+            if isinstance(auth, dict):
+                account = str(auth.get("chatgpt_account_id") or "").strip()
 
     if not token:
         raise NotConfigured("Codex is not signed in", SIGN_IN_HINT)
+    return token, account, source or display_path(_auth_path(config))
+
+
+def _credentials(config: dict) -> tuple[str, str]:
+    token, account, _ = _credentials_with_source(config)
     return token, account
+
+
+def diagnose(config: dict) -> CredentialReport:
+    path = display_path(_auth_path(config))
+    try:
+        _, account, source = _credentials_with_source(config)
+    except ProviderError as exc:
+        return CredentialReport.from_error(exc, path)
+    detail = "ChatGPT OAuth access token found"
+    if not account:
+        detail += "; account id missing, so the usage request may be rejected"
+    return CredentialReport("ready", source, detail)
 
 
 def _duration_label(seconds) -> str:
@@ -170,7 +206,7 @@ def fetch(config: dict) -> ProviderUsage:
     except NotConfigured:
         raise
     except ProviderError as exc:
-        if "HTTP 401" in exc.message or "HTTP 403" in exc.message:
-            raise NotConfigured("Codex sign-in expired", SIGN_IN_HINT) from None
+        if exc.auth_failed:
+            raise NotConfigured("Codex sign-in expired", SIGN_IN_HINT, status=exc.status) from None
         raise
     return parse(payload)

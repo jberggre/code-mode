@@ -1146,8 +1146,14 @@ class UsageWidget(QWidget):
             bool(self.windowFlags() & Qt.WindowType.WindowStaysOnTopHint),
             self._save_settings,
             self,
+            on_diagnose=self._credential_report,
         )
         dialog.exec()
+
+    def _credential_report(self) -> str:
+        from .diagnostics import diagnose_config, format_diagnostics
+
+        return format_diagnostics(diagnose_config(self.config))
 
     def _save_settings(self, values: dict) -> str:
         options = normalise_options(values.get("options"))

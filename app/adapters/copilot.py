@@ -11,9 +11,17 @@ import shutil
 import subprocess
 
 from ..model import ProviderUsage, UsageWindow
-from .base import NotConfigured, ProviderError, num, parse_iso, request_json
+from .base import (
+    CredentialReport,
+    NotConfigured,
+    ProviderError,
+    num,
+    parse_iso,
+    request_json,
+)
 
 USAGE_URL = "https://api.github.com/copilot_internal/user"
+ENV_VARS = ("GITHUB_COPILOT_TOKEN",)
 
 WINDOWS = (
     ("premium_interactions", "Premium requests"),
@@ -27,13 +35,14 @@ SIGN_IN_HINT = (
 )
 
 
-def _token(config: dict) -> str:
+def _resolve(config: dict) -> tuple[str, str]:
     token = str(config.get("token") or "").strip()
     if token:
-        return token
-    token = os.environ.get("GITHUB_COPILOT_TOKEN", "").strip()
-    if token:
-        return token
+        return token, "providers.json token"
+    for variable in ENV_VARS:
+        value = os.environ.get(variable, "").strip()
+        if value:
+            return value, f"environment ({variable})"
     if not shutil.which("gh"):
         raise NotConfigured("GitHub CLI not found", SIGN_IN_HINT)
     try:
@@ -49,7 +58,19 @@ def _token(config: dict) -> str:
     token = completed.stdout.strip()
     if completed.returncode != 0 or not token:
         raise NotConfigured("GitHub CLI is not signed in", SIGN_IN_HINT)
-    return token
+    return token, "GitHub CLI (gh auth token)"
+
+
+def _token(config: dict) -> str:
+    return _resolve(config)[0]
+
+
+def diagnose(config: dict) -> CredentialReport:
+    try:
+        _, source = _resolve(config)
+    except ProviderError as exc:
+        return CredentialReport.from_error(exc, "GitHub CLI")
+    return CredentialReport("ready", source, "GitHub token found")
 
 
 def parse(payload) -> ProviderUsage:
@@ -118,7 +139,7 @@ def fetch(config: dict) -> ProviderUsage:
     except NotConfigured:
         raise
     except ProviderError as exc:
-        if "HTTP 401" in exc.message or "HTTP 403" in exc.message:
-            raise NotConfigured("GitHub sign-in rejected", SIGN_IN_HINT) from None
+        if exc.auth_failed:
+            raise NotConfigured("GitHub sign-in rejected", SIGN_IN_HINT, status=exc.status) from None
         raise
     return parse(payload)

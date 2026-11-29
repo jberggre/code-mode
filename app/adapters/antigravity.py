@@ -16,9 +16,11 @@ from pathlib import Path
 
 from ..model import ProviderUsage, UsageWindow
 from .base import (
+    CredentialReport,
     NotConfigured,
     ProviderError,
     clamp,
+    display_path,
     find_string,
     load_json,
     num,
@@ -29,6 +31,7 @@ from .base import (
 QUOTA_URL = "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 TOKEN_FILE = Path.home() / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"
+ENV_VARS = ("ANTIGRAVITY_ACCESS_TOKEN",)
 
 SIGN_IN_HINT = (
     "Open Antigravity (or run `agy` and `/usage`) once so it signs in, "
@@ -43,27 +46,55 @@ BUCKET_LABELS = {
 }
 
 
-def _session(config: dict) -> dict:
+def _credential_path(config: dict) -> Path:
+    return Path(os.path.expanduser(str(config.get("token_file") or TOKEN_FILE)))
+
+
+def _session_with_source(config: dict) -> tuple[dict, str]:
     token = str(config.get("token") or "").strip()
     if token:
-        return {"access_token": token}
-    token = os.environ.get("ANTIGRAVITY_ACCESS_TOKEN", "").strip()
-    if token:
-        return {"access_token": token}
-    path = Path(os.path.expanduser(str(config.get("token_file") or TOKEN_FILE)))
+        return {"access_token": token}, "providers.json token"
+    for variable in ENV_VARS:
+        token = os.environ.get(variable, "").strip()
+        if token:
+            return {"access_token": token}, f"environment ({variable})"
+    path = _credential_path(config)
     payload = load_json(path)
     if isinstance(payload, str) and payload.strip():
-        return {"access_token": payload.strip()}
+        return {"access_token": payload.strip()}, display_path(path)
     if isinstance(payload, dict):
         access = find_string(payload, ("access_token", "accessToken", "token"))
-        if access:
-            return {
-                "access_token": access,
-                "refresh_token": find_string(payload, ("refresh_token", "refreshToken")),
-                "client_id": find_string(payload, ("client_id", "clientId")),
-                "client_secret": find_string(payload, ("client_secret", "clientSecret")),
-            }
+        session = {
+            "access_token": access or "",
+            "refresh_token": find_string(payload, ("refresh_token", "refreshToken")),
+            "client_id": find_string(payload, ("client_id", "clientId")),
+            "client_secret": find_string(payload, ("client_secret", "clientSecret")),
+        }
+        if session["access_token"] or (session["refresh_token"] and session["client_id"]):
+            return session, display_path(path)
     raise NotConfigured("Antigravity is not signed in", SIGN_IN_HINT)
+
+
+def _session(config: dict) -> dict:
+    return _session_with_source(config)[0]
+
+
+def diagnose(config: dict) -> CredentialReport:
+    path = display_path(_credential_path(config))
+    try:
+        session, source = _session_with_source(config)
+    except ProviderError as exc:
+        return CredentialReport.from_error(exc, path)
+    if session.get("access_token"):
+        detail = "OAuth access token found"
+        if session.get("refresh_token") and session.get("client_id"):
+            detail += "; refresh token available"
+        return CredentialReport("ready", source, detail)
+    return CredentialReport(
+        "ready",
+        source,
+        "OAuth refresh token found; a fresh access token will be requested",
+    )
 
 
 def _refresh(session: dict) -> str | None:
@@ -167,14 +198,27 @@ def parse(payload) -> ProviderUsage:
 
 def fetch(config: dict) -> ProviderUsage:
     session = _session(config)
+    if not session.get("access_token"):
+        refreshed = _refresh(session)
+        if not refreshed:
+            raise NotConfigured("Antigravity sign-in expired", SIGN_IN_HINT)
+        session["access_token"] = refreshed
     try:
         payload = _quota(session["access_token"])
     except ProviderError as exc:
+        if not exc.auth_failed:
+            raise
         refreshed = _refresh(session)
-        if refreshed:
+        if not refreshed:
+            raise NotConfigured("Antigravity sign-in expired", SIGN_IN_HINT, status=exc.status) from None
+        try:
             payload = _quota(refreshed)
-        elif "HTTP 401" in exc.message or "HTTP 403" in exc.message:
-            raise NotConfigured("Antigravity sign-in expired", SIGN_IN_HINT) from None
-        else:
+        except ProviderError as retry_exc:
+            if retry_exc.auth_failed:
+                raise NotConfigured(
+                    "Antigravity sign-in expired",
+                    SIGN_IN_HINT,
+                    status=retry_exc.status,
+                ) from None
             raise
     return parse(payload)

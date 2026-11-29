@@ -16,9 +16,11 @@ from pathlib import Path
 
 from ..model import ProviderUsage, UsageWindow
 from .base import (
+    CredentialReport,
     NotConfigured,
     ProviderError,
     clamp,
+    display_path,
     find_string,
     num,
     parse_iso,
@@ -27,6 +29,7 @@ from .base import (
 
 USAGE_URL = "https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage"
 LEGACY_URL = "https://api2.cursor.sh/auth/usage"
+ENV_VARS = ("CURSOR_SESSION_TOKEN", "CURSOR_ACCESS_TOKEN")
 
 SIGN_IN_HINT = (
     "Open Cursor (or run `agent login`) once so it saves a session, "
@@ -113,25 +116,48 @@ def _read_token_file(path: Path) -> tuple[str, str]:
     return _clean_token(find_string(payload, ("accessToken", "access_token", "sessionToken"))), ""
 
 
-def _credentials(config: dict) -> tuple[str, str]:
+def _credential_path(config: dict) -> Path:
+    return Path(os.path.expanduser(str(config.get("token_file") or STATE_PATH)))
+
+
+def _credentials_with_source(config: dict) -> tuple[str, str, str]:
     token = _clean_token(config.get("token"))
     plan = str(config.get("plan") or "").strip()
+    source = "providers.json token" if token else ""
     if not token:
-        for variable in ("CURSOR_SESSION_TOKEN", "CURSOR_ACCESS_TOKEN"):
+        for variable in ENV_VARS:
             token = _clean_token(os.environ.get(variable, ""))
             if token:
+                source = f"environment ({variable})"
                 break
 
     membership = ""
+    path = _credential_path(config)
     if not token:
-        path = Path(os.path.expanduser(str(config.get("token_file") or STATE_PATH)))
         token, membership = _read_token_file(path)
+        if token:
+            source = display_path(path)
 
     if not token:
         raise NotConfigured("Cursor is not signed in", SIGN_IN_HINT)
     if not plan and membership:
         plan = membership.title()
+    return token, plan, source or display_path(path)
+
+
+def _credentials(config: dict) -> tuple[str, str]:
+    token, plan, _ = _credentials_with_source(config)
     return token, plan
+
+
+def diagnose(config: dict) -> CredentialReport:
+    path = display_path(_credential_path(config))
+    try:
+        _, plan, source = _credentials_with_source(config)
+    except ProviderError as exc:
+        return CredentialReport.from_error(exc, path)
+    detail = f"Session token found; plan {plan}" if plan else "Session token found"
+    return CredentialReport("ready", source, detail)
 
 
 def _add_percent(windows: list[UsageWindow], label: str, value, reset) -> bool:
@@ -241,9 +267,9 @@ def fetch(config: dict) -> ProviderUsage:
     except NotConfigured:
         raise
     except ProviderError as exc:
-        if "HTTP 401" in exc.message or "HTTP 403" in exc.message:
-            raise NotConfigured("Cursor sign-in expired", SIGN_IN_HINT) from None
-        if "HTTP 404" in exc.message or "HTTP 405" in exc.message:
+        if exc.auth_failed:
+            raise NotConfigured("Cursor sign-in expired", SIGN_IN_HINT, status=exc.status) from None
+        if exc.status in (404, 405):
             return parse_legacy(request_json(LEGACY_URL, headers=headers), plan)
         raise
     return parse(payload, plan)
