@@ -99,6 +99,16 @@ def diagnose_config(config: dict) -> list[ProviderDiagnostic]:
     return diagnostics
 
 
+def hidden_provider_ids(diagnostics: list[ProviderDiagnostic]) -> set[str]:
+    """Providers with no local credential, so they stay off the widget.
+
+    A provider with a broken credential (``error``) or a disabled entry is
+    handled elsewhere: errors deserve a card, disabled entries are already
+    skipped by the enabled flag.
+    """
+    return {item.provider_id for item in diagnostics if item.status == "missing"}
+
+
 def format_diagnostics(diagnostics: list[ProviderDiagnostic]) -> str:
     if not diagnostics:
         return "No providers are configured."

@@ -45,6 +45,7 @@ from PySide6.QtWidgets import (
 
 from . import theme, winplatform
 from .config import ConfigError, config_path, load_config, update_config_file
+from .diagnostics import ProviderDiagnostic, diagnose_config, hidden_provider_ids
 from .history import UsageHistory
 from .localapi import UsageServer
 from .mascots import MascotWidget
@@ -633,6 +634,14 @@ class UsageWidget(QWidget):
         self.scroll.setMaximumHeight(700 if not fit_screen else 620)
         column.addWidget(self.scroll)
 
+        self.connect_button = QPushButton()
+        self.connect_button.setObjectName("connectButton")
+        self.connect_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.connect_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.connect_button.clicked.connect(lambda: self.open_connect())
+        self.connect_button.hide()
+        column.addWidget(self.connect_button)
+
         footer = QHBoxLayout()
         footer.setContentsMargins(1, 0, 1, 0)
         footer.setSpacing(6)
@@ -682,7 +691,8 @@ class UsageWidget(QWidget):
             self._cache_good.update(loaded)
             self._usages.update(loaded)
 
-        self._specs, self._spec_by_id = self._prepare_specs(config)
+        self._diagnostics: list[ProviderDiagnostic] = self._scan_diagnostics()
+        self._specs, self._spec_by_id = self._prepare_specs(config, self._hidden_ids())
         self._build_cards()
 
         self.adjustSize()
@@ -708,10 +718,26 @@ class UsageWidget(QWidget):
         except (TypeError, ValueError):
             return 5
 
-    def _prepare_specs(self, config: dict) -> tuple[list[dict], dict[str, dict]]:
+    def _scan_diagnostics(self) -> list[ProviderDiagnostic]:
+        """Local credential check; no network and no quota is used."""
+        try:
+            return diagnose_config(self.config)
+        except Exception:  # a broken config must not take the widget down
+            return []
+
+    def _hidden_ids(self) -> set[str]:
+        return hidden_provider_ids(self._diagnostics)
+
+    @staticmethod
+    def _prepare_specs(
+        config: dict,
+        hidden: set[str] | None = None,
+    ) -> tuple[list[dict], dict[str, dict]]:
+        """Enabled providers to show, plus every entry for context menus."""
         used: set[str] = set()
         specs: list[dict] = []
         by_id: dict[str, dict] = {}
+        hidden_ids = set(hidden or ())
         for index, raw in enumerate(config.get("providers") or []):
             if not isinstance(raw, dict) or not raw.get("type"):
                 continue
@@ -719,7 +745,7 @@ class UsageWidget(QWidget):
             spec["id"] = make_id(spec, index, used)
             spec["label"] = provider_label(spec)
             by_id[spec["id"]] = spec
-            if spec.get("enabled", True):
+            if spec.get("enabled", True) and spec["id"] not in hidden_ids:
                 specs.append(spec)
         return specs, by_id
 
@@ -755,7 +781,10 @@ class UsageWidget(QWidget):
             elif not self.options.get("auto_refresh"):
                 card.set_idle()
         if not self._specs:
-            empty = QLabel("No providers enabled.\nOpen providers.json to add one.")
+            if self._hidden_ids():
+                empty = QLabel("No providers connected yet.\nOpen Connect to sign one in.")
+            else:
+                empty = QLabel("No providers enabled.\nOpen providers.json to add one.")
             empty.setObjectName("muted")
             empty.setWordWrap(True)
             self.cards.addWidget(empty)
@@ -763,7 +792,19 @@ class UsageWidget(QWidget):
         self._apply_compact()
         self._update_footer()
         self._update_refresh_button()
+        self._update_connect_button()
         self._schedule_fit()
+
+    def _update_connect_button(self) -> None:
+        hidden = len(self._hidden_ids())
+        self.connect_button.setVisible(bool(hidden))
+        if not hidden:
+            return
+        label = "provider" if hidden == 1 else "providers"
+        self.connect_button.setText(f"Connect {hidden} more {label}…")
+        self.connect_button.setToolTip(
+            "Sign in to the providers that are not set up on this computer."
+        )
 
     # -- layout ---------------------------------------------------------
 
@@ -1219,8 +1260,22 @@ class UsageWidget(QWidget):
             self._save_settings,
             self,
             on_diagnose=self._credential_report,
+            on_connect=self.open_connect,
         )
         dialog.exec()
+
+    def open_connect(self, parent=None) -> None:
+        """Show every configured provider and what each one still needs."""
+        from .connect_dialog import ConnectDialog
+
+        dialog = ConnectDialog(self._diagnostics, self._recheck_providers, parent or self)
+        dialog.exec()
+
+    def _recheck_providers(self) -> list[ProviderDiagnostic]:
+        self._diagnostics = self._scan_diagnostics()
+        self._specs, self._spec_by_id = self._prepare_specs(self.config, self._hidden_ids())
+        self._build_cards()
+        return self._diagnostics
 
     def _credential_report(self) -> str:
         from .diagnostics import diagnose_config, format_diagnostics
@@ -1257,7 +1312,8 @@ class UsageWidget(QWidget):
         self._timer.setInterval(self._refresh_minutes(config) * 60_000)
         self._apply_on_top(bool(config.get("always_on_top", True)))
 
-        specs, by_id = self._prepare_specs(config)
+        self._diagnostics = self._scan_diagnostics()
+        specs, by_id = self._prepare_specs(config, self._hidden_ids())
         self._specs, self._spec_by_id = specs, by_id
         current = {spec["id"] for spec in specs}
         with self._lock:
@@ -1419,6 +1475,8 @@ class UsageWidget(QWidget):
         pin_action.toggled.connect(lambda checked: self.set_always_on_top(checked, persist=True))
         self._pin_action = pin_action
         menu.addSeparator()
+        providers_action = menu.addAction("Connect your providers…")
+        providers_action.triggered.connect(lambda: self.open_connect())
         config_action = menu.addAction("Open providers.json")
         config_action.triggered.connect(lambda: self.open_config())
         quit_action = menu.addAction("Quit")

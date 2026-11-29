@@ -32,11 +32,13 @@ class SettingsDialog(QDialog):
         on_save,
         parent=None,
         on_diagnose=None,
+        on_connect=None,
     ):
         super().__init__(parent)
         self._options = normalise_options(options)
         self._on_save = on_save
         self._on_diagnose = on_diagnose
+        self._on_connect = on_connect
         self.checks: dict[str, QCheckBox] = {}
 
         self.setWindowTitle("CodeMode settings")
@@ -237,6 +239,12 @@ class SettingsDialog(QDialog):
         self.diagnose_button.setEnabled(self._on_diagnose is not None)
         self.diagnose_button.clicked.connect(self._diagnose)
         form.addWidget(self.diagnose_button)
+        self.connect_button = QPushButton("Connect your providers…")
+        self.connect_button.setObjectName("secondaryButton")
+        self.connect_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.connect_button.setEnabled(self._on_connect is not None)
+        self.connect_button.clicked.connect(self._connect)
+        form.addWidget(self.connect_button)
 
         form.addStretch(1)
         scroll = QScrollArea()
@@ -325,6 +333,10 @@ class SettingsDialog(QDialog):
         box.setInformativeText(report or "No providers are configured.")
         box.setStandardButtons(QMessageBox.StandardButton.Ok)
         box.exec()
+
+    def _connect(self) -> None:
+        if self._on_connect is not None:
+            self._on_connect(self)
 
     def _save(self) -> None:
         values = self._values()

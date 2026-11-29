@@ -43,9 +43,23 @@ numbers).
 
 Window behaviour: drag the title bar to move, double-click it to collapse,
 **✕** hides to the tray, and the tray menu has *Show / hide*, *Refresh now*,
-*Settings*, *Always on top* and *Quit*. Size, position and collapsed state are
-remembered. Right-click a card for *Ping this provider*, *Copy usage* and *Open
-usage page*.
+*Settings*, *Connect your providers…*, *Always on top* and *Quit*. Size,
+position and collapsed state are remembered. Right-click a card for *Ping this
+provider*, *Copy usage* and *Open usage page*.
+
+## Connected providers only
+
+The widget shows only the providers whose local sign-in CodeMode can read.
+The rest are not left behind as empty cards: a **Connect N more providers…**
+button under the list opens the **Connect your providers** screen. It lists
+every configured provider, the credential source CodeMode found (or the command
+that fixes it), and a **Recheck** button. The same screen is in the tray menu
+and under **Settings → Diagnostics**. Sign in with the provider's own CLI,
+press **Recheck**, and its card joins the widget without a restart.
+
+A provider whose credential exists but is broken still gets a card with the
+error and the command to fix it; only missing sign-ins are tucked away.
+Disabled entries stay off the widget and out of the connect list's counts.
 
 ## Manual Ping mode
 
@@ -165,7 +179,8 @@ two readings spanning ten minutes; until then the card simply omits the runway.
 | **Cursor** | `%APPDATA%\Cursor\User\globalStorage\state.vscdb` → `cursorAuth/accessToken` (same path shape on macOS/Linux), or `CURSOR_SESSION_TOKEN` | `api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage` — total, Auto, API and on-demand usage |
 
 A card that cannot read its provider says why and what to run (for example
-"Run `claude` once"). Nothing is silently hidden.
+"Run `claude` once"). A provider with no sign-in at all is listed on the
+**Connect your providers** screen instead of taking up a card.
 
 **Codex** needs a ChatGPT OAuth session from `codex login`; a plain OpenAI API
 key cannot read subscription rate limits. CodeMode reads the access token and
@@ -294,7 +309,8 @@ To check the local credential sources without contacting a provider, run:
 This reports whether each provider's token file, environment variable, `gh`
 session or Cursor state database is present and readable. It never prints the
 token itself and never uses quota. The settings dialog has the same check under
-**Diagnostics** with a **Check local credentials** button.
+**Diagnostics**, with **Check local credentials** and **Connect your
+providers…** buttons.
 
 ## Tests
 

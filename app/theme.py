@@ -85,6 +85,22 @@ def stylesheet() -> str:
     }}
     QPushButton#pingButton:hover {{ background: #1f2630; border-color: #3d4856; }}
     QPushButton#pingButton:disabled {{ color: {COLORS["subtle"]}; }}
+    QPushButton#connectButton {{
+        background: transparent;
+        color: {COLORS["accent"]};
+        border: 1px dashed #3a434f;
+        border-radius: 8px;
+        padding: 5px 8px;
+        font-size: 10px;
+    }}
+    QPushButton#connectButton:hover {{ background: #1a212a; border-color: #4a5563; }}
+    QFrame#providerRow {{
+        background-color: {COLORS["card"]};
+        border: 1px solid {COLORS["border"]};
+        border-radius: 9px;
+    }}
+    QLabel#providerStatus {{ font-size: 9px; font-weight: 600; }}
+    QLabel#providerDetail {{ color: #c2cbd8; font-size: 10px; }}
     QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; border: none; }}
     QScrollBar:vertical {{
         background: transparent;
