@@ -8,6 +8,7 @@
     "expand_on_hover": false,
     "show_remaining": false,
     "hide_unlimited": false,
+    "runway": true,
     "alerts": true,
     "alert_thresholds": [90, 100],
     "tray_badge": true,

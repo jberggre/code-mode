@@ -45,11 +45,13 @@ from PySide6.QtWidgets import (
 
 from . import theme, winplatform
 from .config import ConfigError, config_path, load_config, update_config_file
+from .history import UsageHistory
 from .localapi import UsageServer
 from .mascots import MascotWidget
 from .model import ProviderUsage, UsageWindow, window_detail, window_value
 from .options import highest_threshold, normalise_options, options_for
 from .providers import fetch_provider, make_id, provider_label
+from .runway import QuotaRunway
 from .state import UsageCache, snapshot_payload, usage_text
 
 STYLES = theme.COLORS
@@ -231,6 +233,7 @@ class ProviderCard(QFrame):
         self.provider_id = provider_id
         self._options = options
         self._usage: ProviderUsage | None = None
+        self._runways: dict[str, QuotaRunway] = {}
         self._compact = False
         self._placeholder = "Fetching…"
         self._mascot_style = mascot_style
@@ -306,8 +309,13 @@ class ProviderCard(QFrame):
         self.mascot.set_busy(False)
         self._render()
 
-    def set_usage(self, usage: ProviderUsage) -> None:
+    def set_usage(
+        self,
+        usage: ProviderUsage,
+        runways: dict[str, QuotaRunway] | None = None,
+    ) -> None:
         self._usage = usage
+        self._runways = dict(runways or {})
         if self._animate_bars and self._mascot_style != "off" and not usage.from_cache:
             self.mascot.adjust()
         self._render()
@@ -382,8 +390,17 @@ class ProviderCard(QFrame):
 
         remaining = bool(self._options.get("show_remaining"))
         animate = self._animate_bars and self._mascot_style != "off" and not usage.from_cache
+        show_runway = bool(self._options.get("runway", True))
         for window in windows:
-            self.body.addWidget(self._window_row(window, remaining, previous.get(window.label), animate))
+            self.body.addWidget(
+                self._window_row(
+                    window,
+                    remaining,
+                    previous.get(window.label),
+                    animate,
+                    self._runways.get(window.label) if show_runway else None,
+                )
+            )
         self._percent_by_label = {
             window.label: window.used_percent()
             for window in windows
@@ -407,6 +424,7 @@ class ProviderCard(QFrame):
         remaining: bool,
         start_percent: float | None = None,
         animate: bool = False,
+        runway: QuotaRunway | None = None,
     ) -> QWidget:
         row = QWidget()
         layout = QVBoxLayout(row)
@@ -443,6 +461,13 @@ class ProviderCard(QFrame):
             footnote = QLabel(detail)
             footnote.setObjectName("resetText")
             layout.addWidget(footnote)
+        if runway is not None:
+            summary = runway.summary()
+            if summary:
+                forecast = QLabel(summary)
+                forecast.setObjectName("runwayWarn" if runway.before_reset else "runwayText")
+                forecast.setToolTip(runway.tooltip())
+                layout.addWidget(forecast)
         return row
 
 
@@ -537,8 +562,13 @@ class UsageWidget(QWidget):
         self._fit_screen = fit_screen
         self._use_cache = use_cache
         self._cache = UsageCache() if (use_cache and self.options["cache"]) else None
+        if use_cache and self.options["cache"]:
+            self._history = UsageHistory()
+        else:
+            self._history = UsageHistory(persist=False)
         self._cache_good: dict[str, ProviderUsage] = {}
         self._usages: dict[str, ProviderUsage] = {}
+        self._runways: dict[str, dict[str, QuotaRunway]] = {}
         self._specs: list[dict] = []
         self._spec_by_id: dict[str, dict] = {}
         self._cards: dict[str, ProviderCard] = {}
@@ -718,7 +748,10 @@ class UsageWidget(QWidget):
             with self._lock:
                 usage = self._usages.get(spec["id"])
             if usage is not None:
-                card.set_usage(usage)
+                card.set_usage(
+                    usage,
+                    self._runways.get(spec["id"], {}) if not usage.from_cache else {},
+                )
             elif not self.options.get("auto_refresh"):
                 card.set_idle()
         if not self._specs:
@@ -894,14 +927,22 @@ class UsageWidget(QWidget):
     def _on_result(self, usage: ProviderUsage) -> None:
         if self._shutdown:
             return
+        runways: dict[str, QuotaRunway] = {}
+        if not usage.error and usage.windows and not usage.from_cache:
+            usage.captured_at = usage.captured_at or datetime.now(timezone.utc)
+            runways = self._history.record(usage)
+            self._runways[usage.provider_id] = runways
+        else:
+            self._runways.pop(usage.provider_id, None)
         with self._lock:
             self._usages[usage.provider_id] = usage
         card = self._cards.get(usage.provider_id)
         if card is not None:
-            card.set_usage(usage)
+            card.set_usage(usage, runways)
         if not usage.error and usage.windows:
             self._cache_good[usage.provider_id] = usage
             self._maybe_alert(usage)
+            self._maybe_runway_alert(usage, runways)
         self._update_tray()
 
     def _thread_done(self, thread: RefreshThread) -> None:
@@ -916,6 +957,7 @@ class UsageWidget(QWidget):
                 card.set_busy(False)
         thread.deleteLater()
         self._save_cache()
+        self._save_history()
         self._update_refresh_button()
         if not self._busy:
             self._last_refresh = datetime.now(timezone.utc)
@@ -949,10 +991,15 @@ class UsageWidget(QWidget):
             return
         self._cache.save(dict(self._cache_good))
 
+    def _save_history(self) -> None:
+        if self.options.get("cache"):
+            self._history.save()
+
     def apply_usages(self, usages: list[ProviderUsage], at: datetime | None = None) -> None:
         for usage in usages:
             with self._lock:
                 self._usages[usage.provider_id] = usage
+            self._runways.pop(usage.provider_id, None)
             card = self._cards.get(usage.provider_id)
             if card is not None:
                 card.set_usage(usage)
@@ -1023,6 +1070,25 @@ class UsageWidget(QWidget):
         self._alerted.add(key)
         self._persist_alerts()
         self._notify(f"{usage.label}: {window.label}", f"{percent:.0f}% used — {level}% alert")
+
+    def _maybe_runway_alert(
+        self,
+        usage: ProviderUsage,
+        runways: dict[str, QuotaRunway],
+    ) -> None:
+        if not self.options.get("alerts") or not self.options.get("runway", True):
+            return
+        for window in usage.windows:
+            forecast = runways.get(window.label)
+            if forecast is None or not forecast.before_reset:
+                continue
+            reset = window.resets_at.astimezone(timezone.utc).isoformat()
+            key = f"{usage.provider_id}|{window.label}|{reset}|runway"
+            if key in self._alerted:
+                continue
+            self._alerted.add(key)
+            self._persist_alerts()
+            self._notify(f"{usage.label}: {window.label}", forecast.summary())
 
     def _notify(self, title: str, body: str) -> None:
         if self.tray is not None and self.tray.isVisible():
@@ -1191,13 +1257,17 @@ class UsageWidget(QWidget):
         with self._lock:
             self._usages = {pid: usage for pid, usage in self._usages.items() if pid in current}
             self._cache_good = {pid: usage for pid, usage in self._cache_good.items() if pid in current}
+            self._runways = {pid: value for pid, value in self._runways.items() if pid in current}
 
         if self.options.get("cache"):
             if self._cache is None:
                 self._cache = UsageCache()
+            if self._history.path is None:
+                self._history = UsageHistory()
             self._save_cache()
         else:
             self._cache = None
+            self._history = UsageHistory(persist=False)
 
         self._build_cards()
         self._apply_mascots()
@@ -1254,6 +1324,7 @@ class UsageWidget(QWidget):
         self._hotkey.unregister()
         self._server.stop()
         self._save_cache()
+        self._save_history()
         deadline = time.monotonic() + 2.5
         for thread in list(self._threads.values()):
             try:

@@ -94,6 +94,12 @@ class SettingsDialog(QDialog):
         )
         self._add_check(
             form,
+            "runway",
+            "Quota runway",
+            "Forecast from recent readings when a quota window is likely to run out before it resets.",
+        )
+        self._add_check(
+            form,
             "cache",
             "Remember last readings",
             "Show the previous values immediately on launch instead of an empty widget.",

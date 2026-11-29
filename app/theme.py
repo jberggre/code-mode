@@ -51,6 +51,8 @@ def stylesheet() -> str:
     QLabel#windowLabel {{ color: #c2cbd8; font-size: 11px; }}
     QLabel#windowValue {{ color: {COLORS["muted"]}; font-size: 10px; }}
     QLabel#resetText {{ color: {COLORS["subtle"]}; font-size: 9px; }}
+    QLabel#runwayText {{ color: {COLORS["muted"]}; font-size: 9px; }}
+    QLabel#runwayWarn {{ color: {COLORS["warn"]}; font-size: 9px; }}
     QLabel#muted {{ color: {COLORS["muted"]}; font-size: 10px; }}
     QLabel#errorText {{ color: #f0a3a0; font-size: 11px; }}
     QLabel#hintText {{ color: {COLORS["muted"]}; font-size: 9px; }}

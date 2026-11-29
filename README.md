@@ -75,8 +75,9 @@ object of `providers.json`, so the same switches can be set by hand.
 | **Expand on hover** | In compact mode, reveal every window while the pointer is over the widget. |
 | **Show remaining** | Read allowances as what is left instead of what is used. |
 | **Hide unlimited rows** | Drop Chat/Completions-style rows that have no limit. |
+| **Quota runway** | Add a local forecast under a window when recent readings show it is likely to run out before its reset. |
 | **Remember last readings** | Show cached values immediately at launch, tagged `cached · HH:MM`. |
-| **Threshold alerts** | Tray notification when a window crosses 90% or 100% (configurable via `alert_thresholds`). |
+| **Threshold alerts** | Tray notification when a window crosses 90% or 100% (configurable via `alert_thresholds`), plus a one-per-reset warning if the runway forecast projects exhaustion before reset. |
 | **Tray icon shows usage** | Draw the worst percentage as a coloured ring on the tray icon. |
 | **Tray tooltip breakdown** | List each provider's worst percentage when hovering the tray icon. |
 | **Hide over fullscreen apps** | Hide while a game or fullscreen video is focused (Windows). |
@@ -143,9 +144,14 @@ number.
 
 The last good readings live outside the repo in
 `%APPDATA%\CodeMode\cache.json` on Windows, or
-`$XDG_STATE_HOME/codemode/cache.json` elsewhere. `CODEMODE_STATE_DIR` overrides
-the directory; delete the file to forget cached values. Alert dedupe keys are
-kept in the app's `QSettings` entry.
+`$XDG_STATE_HOME/codemode/cache.json` elsewhere. Recent percentage readings
+used by the quota-runway forecast are kept beside it in `history.json`.
+`CODEMODE_STATE_DIR` overrides the directory; delete either file to forget
+those values. Alert dedupe keys are kept in the app's `QSettings` entry.
+
+History is only recorded when a fresh provider response succeeds. Cached
+readings, errors and unlimited rows are not recorded. Forecasts need at least
+two readings spanning ten minutes; until then the card simply omits the runway.
 
 ## Where each number comes from
 
@@ -229,6 +235,7 @@ Then add an entry:
     "expand_on_hover": false,
     "show_remaining": false,
     "hide_unlimited": false,
+    "runway": true,
     "alerts": true,
     "alert_thresholds": [90, 100],
     "tray_badge": true,
