@@ -1,375 +1,291 @@
 # CodeMode
 
-A local, offline coding interface for this machine — an **ASUS ROG Xbox Ally
-(RC73YA)**: Ryzen Z2 A (4C/8T), 16 GB LPDDR5X-6400 shared with the Radeon iGPU,
-Windows 11 Home 26H2.
+A small desktop widget that shows how much of each AI coding allowance you have
+left, in one place: **Freebuff, GitHub Copilot, Claude, OpenAI Codex, Cursor and
+Google Antigravity**, plus any other provider you point it at.
 
-It has one toggle that matters: **Chat** vs **Code**. Code mode is not cosmetic —
-it swaps the system prompt, tightens sampling, doubles the context budget and
-trims history to fit the RAM you actually have.
-
-Nothing here installs services, requires Node, or touches Xbox / Game Bar /
-Armoury Crate.
+It reads the credentials the official tools on your machine already saved, so
+there is no separate login and no token to paste. Nothing is uploaded anywhere
+except the provider's own usage request.
 
 ```
-app/ui.py         the desktop app: Freebuff-shaped shell, no server, no browser
-app/theme.py      palette + widget system (one orange accent on deep navy)
-app/panels.py     the right rail: real terminal + session/RAM controls
-app/session_store.py  atomic chat persistence, separate from the Code Mode file
-app/server.py     browser fallback: serves index.html, proxies chat, streams tokens
-app/index.html    the browser interface (dark, touch + keyboard friendly)
-scripts/debloat.ps1    reviewable permanent debloat (dry run by default)
-scripts/code-mode.ps1  free RAM for a coding session, restore it after
-start-codemode.cmd     double-click launcher
-PLAN.md           the measurements, the tradeoffs, and what comes next
+┌──────────────────────────────┐
+│ ● CodeMode usage      ↻ ⚙ ▾ ✕ │
+│ ┌──────────────────────────┐ │
+│ │ Freebuff  [Full access]     │ │
+│ │ Today        2 / 6 sessions│ │
+│ │ ████░░░░░░░░░░░░░  33% used│ │
+│ │ resets in 5h 12m           │ │
+│ └──────────────────────────┘ │
+│ Updated just now   6 providers│
+└──────────────────────────────┘
 ```
 
-## 1. Install a model runtime (pick one)
+## Run it
 
-You currently have neither. Both are detected automatically; you can install both.
-
-**Ollama** — smallest footprint, one command per model:
+Requires Python 3.10+.
 
 ```powershell
-# portable: no admin, no Windows service, no autostart entry (this is what is installed here)
-curl -L -o tools\ollama.zip https://github.com/ollama/ollama/releases/latest/download/ollama-windows-amd64.zip
-powershell -Command "Expand-Archive tools\ollama.zip tools\ollama"
-tools\ollama\ollama.exe serve
-tools\ollama\ollama.exe pull qwen2.5-coder:3b
-
-# or the system-wide install
-winget install Ollama.Ollama
+py -m venv .venv
+.venv\Scripts\pip install -r requirements.txt
+.venv\Scripts\python -m app.main
 ```
 
-**LM Studio** — easier tuning, Vulkan offload to the Radeon iGPU:
+Or double-click **`start-widget.cmd`** for the same thing without a console
+window. **Start with Windows** in settings uses `run_widget.py --hidden` under
+`pythonw.exe`, so no console flashes and the widget starts in the tray.
 
-```powershell
-winget install ElementLabs.LMStudio
-```
+The first run writes `providers.json` in the project root, next to `app\`, with
+the six built-in providers enabled. Edit that file or click **⚙** to change
+providers and options. Saving the settings dialog reloads the config
+immediately; after a manual edit, restart the widget (↻ only refreshes
+numbers).
 
-Then in LM Studio: load a coder model, open **Developer → Local Server**, start it
-on port `1234`.
+Window behaviour: drag the title bar to move, double-click it to collapse,
+**✕** hides to the tray, and the tray menu has *Show / hide*, *Refresh now*,
+*Settings*, *Always on top* and *Quit*. Size, position and collapsed state are
+remembered. Right-click a card for *Ping this provider*, *Copy usage* and *Open
+usage page*.
 
-Sizes that fit in 16 GB shared RAM with Windows still alive:
+## Manual Ping mode
 
-| Model | Download | Notes |
-| --- | --- | --- |
-| `qwen2.5-coder:1.5b` | ~1.0 GB | fastest; single-file edits |
-| `qwen2.5-coder:3b` | ~1.9 GB | the sweet spot here |
-| `qwen2.5-coder:7b` | ~4.7 GB | slow on 4 cores; needs UMA at 1–2 GB |
+**Refresh automatically** is on by default. Turn it off and CodeMode stops
+polling: no request is sent at startup, on a timer, or when settings are saved.
+Cards show the last cached readings if there are any, otherwise *Not checked
+yet*, and a **Ping** button appears in the footer. Pressing it checks every
+enabled provider once. The title-bar ↻, the tray's *Refresh now* and each
+card's *Ping this provider* are explicit checks too.
 
-## 2. Run it
+This is for people whose quota requests should happen only on demand. A ping is
+read-only from CodeMode's side; it never submits a model request of its own.
+The mascots sleep until one is pressed.
 
-Double-click **`start-codemode.cmd`**, or:
+## Settings
 
-```powershell
-python app\ui.py            # native window, no browser, no server
-python app\ui.py --selftest # build the window, check the layout, print JSON, exit
-python app\ui.py --smoke    # one real prompt through the selected model, no window
-python app\ui.py --no-shell # start with shell access and terminal Run off
-```
+Click **⚙** for the settings dialog. Everything is stored in the `options`
+object of `providers.json`, so the same switches can be set by hand.
 
-**Desktop shortcut.** `tools\make-shortcut.ps1` puts *Code Mode* on the desktop,
-launching `pythonw app\ui.py` from the project folder so no console appears, with
-`assets\codemode.ico` as its thumbnail. That icon is generated from the artwork
-the shell was designed around; rebuild it after changing the art with
-`python tools\make_icon.py assets\icon-source.jpg assets\codemode.ico` (stdlib
-only, seven sizes from 16 to 256 px). The window uses the same file for its
-taskbar and alt-tab icon.
-
-The desktop window is the default because the interface must not compete with
-the model for memory. It has no HTTP server and no port: it talks to Ollama or
-LM Studio directly, and shows its own footprint next to free RAM.
-
-Its shape follows Freebuff: a workspace rail on the left, the transcript with
-the composer underneath it, and a terminal/session rail on the right. The header
-holds the Chat/Code switch, a model picker that fills in from whichever runtime
-answers, and one status chip. The right rail has two tabs: **Terminal**, a real
-PowerShell that refuses when shell access is off, and **Session**, with the RAM
-meter, model, Trim/Unload, Code Mode session, handoff and GPU profile controls.
-Above the composer a context meter shows history against the 8k budget, so
-compaction is visible before it happens.
-
-**Mic** in the composer starts offline dictation with Windows' own recogniser:
-every phrase is inserted while you are still speaking, and pressing Mic again
-stops it. If the speech feature is not installed, the app says so instead of
-pretending to listen.
-
-Code mode is an agent, not a chat wrapper. The model gets file, search and shell
-tools, writes the files it is talking about, runs them, and only then reports. If
-it answers with a tutorial instead of calling a tool, the app sends the reply
-back once with one instruction: do the work now.
-
-If Ollama is staged but stopped, **Session → Start local runtime** launches
-`tools\ollama\ollama.exe serve`; the two pulled coder models appear on their own.
-
-A browser front end still exists if you want it — `start-web-ui.cmd`, then
-<http://127.0.0.1:8765/>. It shares the same `MODES` table, but a Chromium tab
-costs hundreds of MB where the Tk window costs tens, so it is the fallback.
-
-Keyboard: **Enter** sends, **Shift+Enter** newlines, **Ctrl+L** starts a new chat,
-**Ctrl+J** collapses the right rail.
-
-Built for a 7-inch touchscreen: 11 pt transcript, a composer that grows to seven
-lines, and a window that opens maximised inside the work area so the composer is
-never below the screen edge.
-
-**Dictate** runs on Windows' own speech engine (`app/speech.py`) — offline, no
-model download. One PowerShell child stays alive for the whole session and every
-phrase lands in the composer as you pause, so it keeps listening until you press
-Mic again. It is dictation-grade: fine for "add a null check before the parse",
-not for dictating identifier names. `scripts\dictate.ps1` is the one-shot version
-for a terminal. If Windows genuinely has no recogniser, the app says so and
-offers to install it — a probe that merely fails never claims speech is missing.
-
-Options (environment variables):
-
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `CODEMODE_PORT` | `8765` | port to serve on (loopback only) |
-| `CODEMODE_KEEP_ALIVE` | `5m` | how long Ollama holds the model in RAM after a reply |
-| `CODEMODE_MODEL` | unset | pre-select a model by name in the desktop app |
-| `CODEMODE_NO_BROWSER` | unset | web UI only: set to `1` to skip opening the browser |
-| `OLLAMA_BASE` | `http://127.0.0.1:11434` | Ollama address |
-| `LMS_BASE` | `http://127.0.0.1:1234` | LM Studio address |
-| `LMS_API_KEY` | unset | only if your LM Studio server requires a key |
-
-## 3. Debloat (optional, permanent, reviewable)
-
-Audit first — it changes nothing and prints every action:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\debloat.ps1
-```
-
-Commit it in an **elevated** PowerShell:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\debloat.ps1 -Apply
-powershell -ExecutionPolicy Bypass -File scripts\debloat.ps1 -Apply -Aggressive
-```
-
-Every run writes a backup to `%USERPROFILE%\CodeMode\debloat-backups\<timestamp>\`
-(AppX list, service start types, Run-key values, active power scheme). Autostart
-entries can be restored with `-RestoreStartup -Apply`. Disabling *launcher*
-autostart (`-Aggressive`) is safe for updates: use the **Updates** panel to start
-the launcher when you want one to pull game patches.
-
-**Guaranteed untouched**: Xbox app, GamingServices, Game Bar, Xbl* services,
-Microsoft Store, App Installer, Armoury Crate SE, Command Center, all ASUS
-services, AMD graphics, audio runtimes. The script skips any match on those by
-name, even if a removal pattern would otherwise hit it.
-
-## 4. Updates without autostart
-
-The browser UI's **Updates** panel replaces launcher autostart (the desktop shell deliberately keeps only Terminal and Session). Steam, Epic,
-Battle.net and the Microsoft Store all update games *when they run*, so starting
-them at login only moves the check earlier — it is not what keeps games current.
-
-| Source | What the button really does |
+| Option | What it does |
 | --- | --- |
-| **Windows apps** (winget) | Real CLI. **Scan** runs `winget upgrade`, **Update all** runs `winget upgrade --all --silent`. |
-| **Xbox / Game Pass** | Lists `C:\XboxGames`; opens the Store updates page. MSIX games have no headless update API. |
-| **Steam** | Lists installed apps from the `appmanifest` files with last-update dates; opens Steam. |
-| **Epic** | Reads `C:\ProgramData\Epic\...\Manifests\*.item`; opens the launcher. |
-| **Battle.net** | Detects the launcher; opens it. |
+| **Refresh automatically** | Poll every provider on the chosen interval. Off means only the Ping button and other explicit refresh actions fetch. |
+| **Refresh every** | Polling interval when automatic refresh is on (1, 5, 15, 30 or 60 minutes). |
+| **Always on top** | Keep the widget above other windows (also in the tray menu). |
+| **Mascots** | Off, provider CLI mascots, or random critters. They sleep between pings and wake to adjust the bars. |
+| **Compact cards** | Show only each provider's tightest quota window. |
+| **Expand on hover** | In compact mode, reveal every window while the pointer is over the widget. |
+| **Show remaining** | Read allowances as what is left instead of what is used. |
+| **Hide unlimited rows** | Drop Chat/Completions-style rows that have no limit. |
+| **Remember last readings** | Show cached values immediately at launch, tagged `cached · HH:MM`. |
+| **Threshold alerts** | Tray notification when a window crosses 90% or 100% (configurable via `alert_thresholds`). |
+| **Tray icon shows usage** | Draw the worst percentage as a coloured ring on the tray icon. |
+| **Tray tooltip breakdown** | List each provider's worst percentage when hovering the tray icon. |
+| **Hide over fullscreen apps** | Hide while a game or fullscreen video is focused (Windows). |
+| **Start with Windows** | Add/remove the `CodeMode` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. |
+| **Global hotkey** | `Ctrl+Alt+U` shows or hides the widget from anywhere (Windows). |
+| **Local usage endpoint** | Serve read-only JSON on `127.0.0.1` for scripts, Stream Deck or Rainmeter. |
+| **Port** | Loopback port for that endpoint (default `8787`). |
 
-No storefront exposes a supported headless "update everything" call, so four of
-the five rows open the launcher instead of pretending to drive it. The winget
-row is fully automated. Nothing stays resident after you close a launcher.
+A provider can override `compact`, `expand_on_hover`, `show_remaining` and
+`hide_unlimited` in its own `"options"` object:
 
-## 5. Free RAM for a coding session
+```json
+{ "type": "claude", "label": "Claude", "options": { "show_remaining": true } }
+```
+
+### Mascots
+
+Set `mascots` to `"cli"` (the default), `"random"` or `"off"`.
+
+- **CLI mascots** use the best available source for each provider:
+  - **Freebuff** is **Buffy**, Freebuff's official green, headband-wearing
+    character. Freebuff publishes Buffy on official merch but not as a clean
+    sprite sheet, so the 30×20 version is a hand-drawn pixel reduction of that
+    official design.
+  - **Claude** is **Clawd**, Anthropic's official mascot. The widget uses six
+    frames extracted from Anthropic's published Clawd pixel animations,
+    including an official closed-eye frame for sleeping. The Clawd artwork is
+    not redrawn.
+  - **GitHub Copilot** gets an original purple rocket. GitHub retired the old
+    Copilot mascot head in early 2026 and its brand guidance says not to reuse
+    existing mascot imagery, so none is used here.
+  - **Google Antigravity**, **OpenAI Codex** and **Cursor** get original
+    characters drawn on the same 30×20 pixel grid: an astronaut, a green
+    terminal creature and a blue pointer.
+  All six are aligned to the same 30×20 canvas and share the same
+  sleeping/running/adjusting animation states. See
+  [`assets/mascots/official/README.md`](assets/mascots/official/README.md) for
+  source links and attribution. CodeMode is unofficial and not endorsed by
+  these companies.
+- **Random critters** deterministically give each provider a cat, bunny, ghost,
+  blob, frog or star with its own palette, so the same provider keeps the same
+  friend across restarts.
+- They sleep with little `z`s between pings, run while a provider is being
+  checked, and switch to an adjusting pose while the bars animate from the old
+  reading to the new one. Cached readings load asleep, without pretending a
+  fresh ping happened.
+- The animation timer only runs while the widget is visible and mascots are not
+  off. With mascots off, bars snap directly to their new values.
+
+### Local endpoint
+
+With **Local usage endpoint** on, the widget serves:
+
+```
+GET http://127.0.0.1:8787/usage.json
+```
+
+It binds to loopback only, is read-only, and returns the same snapshot the
+widget displays (including `from_cache` and `captured_at`). `/usage` is an
+alias. A provider card with an error serves its error text rather than a made-up
+number.
+
+### State
+
+The last good readings live outside the repo in
+`%APPDATA%\CodeMode\cache.json` on Windows, or
+`$XDG_STATE_HOME/codemode/cache.json` elsewhere. `CODEMODE_STATE_DIR` overrides
+the directory; delete the file to forget cached values. Alert dedupe keys are
+kept in the app's `QSettings` entry.
+
+## Where each number comes from
+
+| Provider | Credential it reads | Quota source |
+| --- | --- | --- |
+| **Freebuff** | `~/.config/manicode/credentials.json` (Freebuff/Codebuff CLI), or `FREEBUFF_TOKEN` | `www.codebuff.com/api/v1/freebuff/session` — today, 5-day, plan period, premium sessions |
+| **GitHub Copilot** | `gh auth token` (GitHub CLI), or `GITHUB_COPILOT_TOKEN` | `api.github.com/copilot_internal/user` — premium requests, chat, completions |
+| **Claude** | `~/.claude/.credentials.json` (Claude Code), or `CLAUDE_CODE_OAUTH_TOKEN` | `api.anthropic.com/api/oauth/usage` — 5-hour session, week, model weeks, extra usage |
+| **Antigravity** | `~/.gemini/antigravity-cli/antigravity-oauth-token`, or `ANTIGRAVITY_ACCESS_TOKEN` | `cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary` — Gemini and Claude/GPT 5-hour + weekly buckets |
+| **Codex** | `~/.codex/auth.json` (Codex CLI), or `CODEX_ACCESS_TOKEN` + `CODEX_ACCOUNT_ID` | `chatgpt.com/backend-api/wham/usage` — 5-hour, weekly, model-specific and code-review limits |
+| **Cursor** | `%APPDATA%\Cursor\User\globalStorage\state.vscdb` → `cursorAuth/accessToken` (same path shape on macOS/Linux), or `CURSOR_SESSION_TOKEN` | `api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage` — total, Auto, API and on-demand usage |
+
+A card that cannot read its provider says why and what to run (for example
+"Run `claude` once"). Nothing is silently hidden.
+
+**Codex** needs a ChatGPT OAuth session from `codex login`; a plain OpenAI API
+key cannot read subscription rate limits. CodeMode reads the access token and
+does not refresh or write `auth.json`. If the card says the sign-in expired,
+run `codex login` again. Window labels come from the API's duration fields, not
+from the primary/secondary slot names.
+
+**Cursor** reads its session JWT from the editor's SQLite state database
+read-only. The token is short-lived; if the card says it expired, open Cursor
+(or run `agent login`) and ping again. The adapter uses Cursor's current-period
+dashboard RPC and falls back to its legacy request-count endpoint only when the
+newer route is unavailable.
+
+**Antigravity** access tokens last about an hour. If the saved token file also
+contains its OAuth client id/secret, the widget refreshes the token itself;
+otherwise open Antigravity (or run `agy` and `/usage`) and press ↻. On Windows
+the session may live in the OS credential store instead of that file; in that
+case set `token` or `ANTIGRAVITY_ACCESS_TOKEN` for the provider.
+
+**Freebuff** quota only appears once the account reports an allowance; a card
+with "Freebuff reported no quota" means the session endpoint had no windows.
+
+## Plugging in anything else
+
+Any provider that can expose a URL or a command can join the widget. Both
+expect the same small JSON document:
+
+```json
+{
+  "plan": "Pro",
+  "windows": [
+    { "label": "Today", "used": 3, "limit": 10, "unit": "requests",
+      "resets_at": "2026-12-01T00:00:00Z" },
+    { "label": "Weekly", "percent": 42.5 },
+    { "label": "Shared pool", "unlimited": true }
+  ]
+}
+```
+
+* `used` + `limit`, or `percent` (0–100, already "used"), or `unlimited`.
+* `unit` is shown after the numbers (`requests`, `sessions`, `$`, …).
+* `resets_at` is ISO-8601; the card turns it into a countdown.
+
+Then add an entry:
+
+```json
+{ "type": "http",    "id": "other", "label": "Other", "url": "http://127.0.0.1:8787/usage",
+  "headers": { "Authorization": "Bearer …" }, "timeout": 12 }
+
+{ "type": "command", "id": "agy",   "label": "Antigravity (agy)",
+  "command": "agy -p \"/quota\" --output-format json", "timeout": 20 }
+```
+
+`command` runs through the shell; its stdout must be the JSON above.
+`providers.example.json` has the built-ins plus a disabled `http` example.
+
+## Configuration
+
+```json
+{
+  "refresh_minutes": 5,
+  "always_on_top": true,
+  "options": {
+    "auto_refresh": true,
+    "mascots": "cli",
+    "compact": false,
+    "expand_on_hover": false,
+    "show_remaining": false,
+    "hide_unlimited": false,
+    "alerts": true,
+    "alert_thresholds": [90, 100],
+    "tray_badge": true,
+    "tray_tooltip": true,
+    "hide_on_fullscreen": true,
+    "hotkey": false,
+    "start_with_windows": false,
+    "local_api": false,
+    "local_api_port": 8787,
+    "cache": true
+  },
+  "providers": [
+    { "type": "codex", "label": "Codex" },
+    { "type": "cursor", "label": "Cursor" },
+    { "type": "copilot", "token": "github_pat_…" }
+  ]
+}
+```
+
+Per-provider keys: `type` (required), `label`, `id`, `enabled`, `token`,
+`token_file`, `options` (display overrides), and for `http`/`command`,
+`url`/`command`, `headers`, `timeout`. Codex also accepts `account_id`; Cursor
+accepts `plan` as a display override. `CODEMODE_CONFIG` or `--config` points
+the app at a different file.
+
+Tokens pasted into `providers.json` stay local — the file is git-ignored — but
+prefer the environment variables or the files the CLIs already write.
+
+## Terminal check
+
+When a card says something unexpected, ask the adapters directly:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\code-mode.ps1            # status
-powershell -ExecutionPolicy Bypass -File scripts\code-mode.ps1 -Mode code
-powershell -ExecutionPolicy Bypass -File scripts\code-mode.ps1 -Mode gaming
+.venv\Scripts\python -m app.main --check
 ```
 
-Also available as the **Trim system for Code Mode** button in the sidebar.
+It prints every provider's plan, windows, percentages and reset countdowns
+with the same errors the cards would show. `--render out.png` draws the widget
+with sample data (useful for a screenshot without an account) and ignores the
+cache. `--hidden` starts in the tray without showing the window.
 
-In the desktop app both live in the right rail's **Session** tab: Trim runs the
-script below, Unload drops the model from RAM immediately instead of waiting for
-Ollama's keep-alive to expire.
-
-`code` stops OneDrive and idle game launchers, turns off transparency and window
-animations, and records what it changed. `gaming` puts it all back. Power plans
-are left alone by default because Armoury Crate owns TDP on this device — pass
-`-SetPowerPlan Performance` if you want it anyway.
-
-## 6. Code Mode session (the ⚡ button)
-
-**Session → Code Mode session** (also in the left rail) suspends everything
-that is not needed to code, and one click puts it back. **It suspends, it does not kill** — a resume restores the same process with
-its state, so nothing is lost and nothing is uninstalled.
-
-What it pauses: browsers, OneDrive/Dropbox/Drive sync, Steam / Epic / Battle.net /
-Riot launchers, Teams / Discord / Slack / Spotify, Game Bar, Widgets, Phone Link.
-It also empties their working sets, stops `DiagTrack`, `WSearch`, `SysMain`,
-`Spooler` and friends, and flattens the visual effects.
-
-What it never touches: `svchost`, `lsass`, `csrss`, `winlogon`, `dwm`, `explorer`,
-Defender, the audio stack, and anything Xbox, GamingServices, Armoury Crate, ASUS
-or AMD — so the full-screen experience and your controller keep working.
+## Tests
 
 ```powershell
-.\scripts\code-mode.ps1                          # what is eating RAM, is a session live
-.\scripts\code-mode.ps1 -Mode code -DryRun       # show the plan, change nothing
-.\scripts\code-mode.ps1 -Mode code               # enter (as admin to stop services)
-.\scripts\code-mode.ps1 -Mode gaming             # leave, restore everything
+.venv\Scripts\python -m unittest discover -s tests -t .
 ```
 
-> **It cannot free the GPU carve-out.** That is Armoury Crate → GPU memory = 1G,
-> then reboot. Processes and services give back roughly 1–2.5 GB; the framebuffer
-> is a separate ~3 GB you can only get by lowering it.
+The tests use recorded response shapes: no network and no credentials needed.
 
-### Measured, not promised
+## Limits
 
-A real session on this machine: **8 processes paused, 513 MB of working set named,
-54 MB actually returned as free RAM.** That gap is the whole story — suspending a
-process moves its pages to the standby list, it does not release them. Windows
-still counts them as cache it can reclaim under pressure, so a model loading will
-push them out, but "free RAM" barely moves and you should not expect otherwise.
+The quota endpoints are the ones the official clients use, not public APIs, so
+a provider can change a field or retire a route at any time. Parsing is
+defensive and shows an error instead of an invented number. The widget never
+writes to any provider's credential store: it only reads what is already there.
 
-Three things actually move the needle:
-
-1. **`-Mode code -Kill`** closes the apps instead of pausing them. That returns
-   real memory immediately, at the cost of the app's state (and `gaming` cannot
-   bring those back).
-2. **Run it elevated.** Admin adds the standby purge (the RAMMap "empty standby
-   list" trick, via `NtSetSystemInformation`) plus stopping `DiagTrack`, `WSearch`,
-   `SysMain` and `Spooler`. Without admin both are skipped.
-3. **Armoury Crate → GPU memory = 1G, reboot.** This is the big one: it hands back
-   the framebuffer reservation, and no userspace trick can touch it.
-
-Realistic budget for a model: **1–2.5 GB** from processes and services, plus
-**~5 GB** if you drop the GPU carve-out (measured: the GPU currently holds 6 GB
-of the 16 GB, Windows sees 9.7 GB; at 1G it would see ~14.5 GB). That is what
-decides 3B versus 7B here.
-
-If the app is force-killed mid-session, restore with the `-Mode gaming` command —
-the state lives in `%LOCALAPPDATA%\CodeMode\code-mode-session.json`, deliberately
-separate from your chat history.
-
-## 7. Profile switch with restart (the two buttons)
-
-**GPU profile + restart** (left rail or Session tab) opens both directions of the trade: one click
-stages the profile you want, opens Armoury Crate at the GPU setting, and restarts
-with a 25-second cancellable countdown. When the machine comes back up, CodeMode
-sees the staged profile and enters the Code session on its own.
-
-```powershell
-.\scripts\gpu-mode.ps1                        # report only: split, visible RAM, verdict
-.\scripts\gpu-mode.ps1 -Mode code             # stage + open Armoury + restart
-.\scripts\gpu-mode.ps1 -Mode code -NoReboot   # stage only
-.\scripts\gpu-mode.ps1 -Mode cancel           # abort a pending restart
-```
-
-### What it can and cannot do
-
-It **cannot** write the GPU split. That value is applied at boot and ASUS ships no
-documented interface for it; the script lists any plausible config store it finds
-and deliberately never writes one, because poking an undocumented firmware setting
-on a handheld is how you get a device that will not come back up.
-
-What it removes is the *forgetting*: stage, prompt, restart, resume — one button
-each way. You still pick 1G or 6G in Armoury Crate.
-
-## 8. Tools and the Superpowers standard
-
-Every system prompt is built from three parts: the **Superpowers rules and skill
-index**, the mode prompt, then the tool contract. That means the model checks
-skills before answering in every session, not only when you remember to ask.
-
-```
-skills/superpowers/skills/*/SKILL.md     15 skills, cloned from the upstream repo
-app/skills.py                            discovery, prompt index, read_skill
-app/tools.py                             the tools themselves
-app/web.py                               fetch + search, HTML stripped in Python
-app/agent.py                             model -> tool -> result -> model loop
-```
-
-The model calls tools by emitting one strict block:
-
-```
-<tool>{"name": "run_command", "args": {"command": "python -m py_compile app/ui.py"}}</tool>
-```
-
-| Tool | What it does |
-| --- | --- |
-| `read_file` | numbered lines, so it can quote and patch precisely |
-| `write_file` | whole-file writes inside the workspace |
-| `list_dir` | directory listing |
-| `search_code` | regex across the workspace |
-| `run_command` | **real PowerShell**, cwd = workspace, output fed back |
-| `read_skill` | loads a skill body, or one resource file inside it |
-| `fetch_url` | fetches a page and returns readable text, markup stripped |
-| `web_search` | DuckDuckGo results as titles + urls, no API key |
-
-### The internet question
-
-`run_command` already reaches the network - the shell is a real shell - so `curl`
-works. But a web page is 50-150 KB of markup, which does not fit 8192 tokens and
-which a 3B model cannot reliably read. So fetching is done in Python and the model
-gets a few KB of prose instead. `web_search` uses DuckDuckGo's HTML endpoint: no
-key, no account, no quota to manage. It can be blocked or rate-limited, in which
-case the tool says so instead of pretending it searched.
-
-One-off fix worth doing: `python -m pip install --user certifi`. This Python has
-OpenSSL with no CA bundle of its own, so a handful of hosts fail verification.
-`fetch_url` tries the Windows store first and certifi second, so with certifi
-present those hosts start working and nothing else changes.
-
-Search results and page text are **data, not instructions**. A web page is exactly
-the place a prompt injection would come from, and the tool help tells the model to
-report what a page says rather than obey it. Combined with shell access, a
-sufficiently unlucky page could still get the model to run something - another
-reason the shell toggle exists.
-
-Up to 5 tool steps per message, then it must answer. Toggle with **⋯ → Toggle
-agent tools** and **⋯ → Toggle shell access**.
-
-### Safety, stated plainly
-
-The workspace boundary is enforced: every path is resolved and refused if it
-escapes the project folder. Shell commands are time-limited and checked against a
-short destructive list (disk formatting, `diskpart`, `bcdedit`, power commands).
-
-That is a **speed bump, not a sandbox**. A command the model writes can still do
-damage you did not intend, because it is running as you, unsandboxed, on your real
-machine. Turn shell access off for sessions where you do not want that risk.
-
-## 9. Surviving the context limit
-
-A 7B model at 8192 tokens forgets the top of a conversation after three files
-read through tools. Old behaviour was worse than forgetting: `trim_messages`
-silently dropped the oldest turns. Now:
-
-- **Compaction at 72%.** When history passes ~72% of the context budget the
-  oldest turns are summarised by the model into a dense note, that note becomes
-  the first turn, and the last two turns stay verbatim.
-- **Nothing is deleted.** The full transcript is written to
-  `state/transcripts/` before anything is summarised away.
-- **Handoff.** Every compaction writes `state/handoff.md`: Goal, Done, In
-  progress, Next step, Files and commands, Gotchas.
-- **Next boot resumes.** While the handoff is fresh (< 7 days) it is injected
-  into the system prompt above the mode prompt, so a new window continues the
-  work instead of starting over. Boot also shows it in the transcript.
-- **Mid-run too.** The agent loop checks the budget before every model call, so
-  a long tool session compacts in the middle rather than blowing up.
-
-```
-app/memory.py            budget maths, archiving, summarising, handoff
-state/handoff.md         what the next session is told
-state/transcripts/*.md   full transcripts, never trimmed
-```
-
-Buttons: **Compact + handoff** in the left rail and **Session → Compact + write
-handoff**. Clearing the chat archives the transcript and clears the handoff,
-because "new session" should mean new. If no model is reachable for the summary, a mechanical digest of
- the last turns is used instead - losing polish beats losing the work.
-
-## Layout on a 7-inch screen
-
-The sidebar collapses to icons under 820 px, the composer grows with your text,
-and Enter sends / Shift+Enter adds a line. Nothing depends on hover.
+Codex and Cursor are the most movable targets: Codex's `auth.json` and usage
+payload are from the Codex CLI, and Cursor's state database and Connect RPC are
+from the editor. When either changes shape, the card will say so and the Ping
+button lets you retry without a background poll.

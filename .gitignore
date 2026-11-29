@@ -1,10 +1,5 @@
+.venv/
 __pycache__/
 *.pyc
-state/
-tools/ollama/
-tools/ollama.zip
-tools/install.log
-%DESKTOP%/
-%USERPROFILE%/
-artifacts/
-.codemode/
+providers.json
+preview*.png

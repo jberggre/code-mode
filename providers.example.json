@@ -1,0 +1,38 @@
+{
+  "refresh_minutes": 5,
+  "always_on_top": true,
+  "options": {
+    "auto_refresh": true,
+    "mascots": "cli",
+    "compact": false,
+    "expand_on_hover": false,
+    "show_remaining": false,
+    "hide_unlimited": false,
+    "alerts": true,
+    "alert_thresholds": [90, 100],
+    "tray_badge": true,
+    "tray_tooltip": true,
+    "hide_on_fullscreen": true,
+    "hotkey": false,
+    "start_with_windows": false,
+    "local_api": false,
+    "local_api_port": 8787,
+    "cache": true
+  },
+  "providers": [
+    { "type": "freebuff", "label": "Freebuff" },
+    { "type": "copilot", "label": "GitHub Copilot" },
+    { "type": "claude", "label": "Claude" },
+    { "type": "antigravity", "label": "Antigravity" },
+    { "type": "codex", "label": "Codex" },
+    { "type": "cursor", "label": "Cursor" },
+    {
+      "type": "http",
+      "id": "other",
+      "label": "Other provider",
+      "enabled": false,
+      "url": "http://127.0.0.1:8787/usage",
+      "headers": { "Authorization": "Bearer <token>" }
+    }
+  ]
+}
